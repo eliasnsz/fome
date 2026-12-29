@@ -1,0 +1,338 @@
+class_name Jogo
+extends Node3D
+## Sala, regras e rede. O servidor (quem criou a sala) decide tudo que importa: brasas, capturas, vitoria.
+
+const PORTA := 24565
+const MAX_JOGADORES := 5
+const VIDAS := 3
+const PARTE_BRASAS := .6               ## fracao das brasas que abre o portao
+const DURACAO_MEDO := 8.0
+
+var ui: Interface
+var camera: Camera3D
+var mao: Node3D
+var facho: SpotLight3D
+var brilho: OmniLight3D                ## visao dos espectros
+var ambiente: Environment
+var lab: Labirinto
+var fase: Fase
+var pecas: Array[Peca] = []
+var jogadores := {}                    ## id -> nome
+var placar := {}                       ## id -> pontos
+var fila: Array = []                   ## ordem de quem sera o fugitivo
+var em_partida := false
+var rodando := false
+var medo := 0.0
+var vidas := VIDAS
+var tempo := 0.0
+var aberto_portao := false
+var pista := Vector2i.ZERO
+var pista_idade := 0.0
+var meta := 1
+var _batida := 0.0
+var _balanco := 0.0
+var _tremor := 0.0
+var _cena_menu: Fase
+var _atraso := Vector2.ZERO
+var _susto: Node3D
+var _rodada := 0                       ## invalida temporizadores de rodadas antigas
+
+func _ready() -> void:
+	Som.prepara(); _teclas(); _mundo()
+	ui = Interface.new(); ui.jogo = self; add_child(ui)
+	multiplayer.peer_disconnected.connect(_saiu)
+	multiplayer.connected_to_server.connect(func() -> void: entra.rpc_id(1, ui.nome()))
+	multiplayer.connection_failed.connect(func() -> void: sai("Não consegui conectar. Confira o IP e se a sala está aberta."))
+	multiplayer.server_disconnected.connect(func() -> void: sai("O anfitrião encerrou a sala."))
+	var a := AudioStreamPlayer.new(); a.stream = Som.fluxo("ambiente", true); a.volume_db = -9; add_child(a); a.play()
+	_mostra_menu_3d()
+
+func _teclas() -> void:
+	var t := {frente = [KEY_W, KEY_UP], tras = [KEY_S, KEY_DOWN], esquerda = [KEY_A, KEY_LEFT], direita = [KEY_D, KEY_RIGHT], correr = [KEY_SHIFT], habilidade = [KEY_F], mapa = [KEY_TAB, KEY_M]}
+	var eixo := {esquerda = [0, -1], direita = [0, 1], frente = [1, -1], tras = [1, 1], olhar_e = [2, -1], olhar_d = [2, 1], olhar_c = [3, -1], olhar_b = [3, 1], correr = [5, 1]}
+	var bot := {habilidade = JOY_BUTTON_X, mapa = JOY_BUTTON_Y, correr = JOY_BUTTON_LEFT_STICK}
+	for a: String in ["frente", "tras", "esquerda", "direita", "correr", "habilidade", "mapa", "olhar_e", "olhar_d", "olhar_c", "olhar_b"]:
+		InputMap.add_action(a, .2)
+		for k: int in t.get(a, []): var e := InputEventKey.new(); e.physical_keycode = k as Key; InputMap.action_add_event(a, e)
+		if eixo.has(a): var e := InputEventJoypadMotion.new(); e.axis = eixo[a][0]; e.axis_value = eixo[a][1]; InputMap.action_add_event(a, e)
+		if bot.has(a): var e := InputEventJoypadButton.new(); e.button_index = bot[a]; InputMap.action_add_event(a, e)
+	var r := InputEventMouseButton.new(); r.button_index = MOUSE_BUTTON_RIGHT; InputMap.action_add_event("habilidade", r)
+
+func _mundo() -> void:
+	ambiente = Environment.new(); var e := ambiente
+	e.background_mode = Environment.BG_COLOR; e.background_color = Color.BLACK
+	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR; e.ambient_light_color = Color(.45, .55, .8); e.ambient_light_energy = .05
+	e.tonemap_mode = Environment.TONE_MAPPER_ACES; e.tonemap_exposure = 1.15
+	e.glow_enabled = true; e.glow_intensity = .7; e.glow_bloom = .04; e.glow_hdr_threshold = 1.1
+	e.volumetric_fog_enabled = true; e.volumetric_fog_density = .035; e.volumetric_fog_albedo = Color(.75, .78, .8); e.volumetric_fog_length = 32; e.volumetric_fog_ambient_inject = .1
+	e.ssao_enabled = true; e.ssao_radius = .8; e.ssao_intensity = 2.5
+	e.ssr_enabled = true; e.ssr_max_steps = 32; e.ssr_fade_in = .1
+	var w := WorldEnvironment.new(); w.environment = e; add_child(w)
+	camera = Camera3D.new(); camera.fov = 74; camera.near = .03; camera.far = 70; camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF; add_child(camera); camera.make_current()
+	mao = Visual.modelo("mao"); mao.position = Vector3(.19, -.20, -.36); mao.visible = false; camera.add_child(mao)
+	for m in mao.find_children("*", "MeshInstance3D", true, false): m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	facho = Peca.novo_facho(); facho.position = Vector3(.12, -.12, -.3); facho.visible = false; camera.add_child(facho)
+	brilho = OmniLight3D.new(); brilho.light_color = Color(1, .25, .18); brilho.light_energy = .8; brilho.omni_range = 9; brilho.visible = false; brilho.light_volumetric_fog_energy = 0; camera.add_child(brilho)
+
+func qualidade(alta: bool) -> void:
+	ambiente.volumetric_fog_enabled = alta; ambiente.ssr_enabled = alta; ambiente.ssao_enabled = alta
+	ambiente.fog_enabled = not alta; ambiente.fog_light_color = Color.BLACK; ambiente.fog_density = .05
+	get_viewport().scaling_3d_scale = 1.0 if alta else .7
+
+# ------------------------------------------------------------------ sala
+func _zera() -> void:
+	jogadores.clear(); placar.clear(); fila.clear()
+func solo(como_espectro: bool) -> void:
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new(); _zera()
+	jogadores[1] = ui.nome(); placar[1] = 0; _solo_espectro = como_espectro; inicia()
+var _solo_espectro := false
+
+func cria_sala() -> void:
+	var p := ENetMultiplayerPeer.new()
+	if p.create_server(PORTA, MAX_JOGADORES - 1) != OK: ui.aviso("Não consegui abrir a sala: a porta %d já está em uso." % PORTA); return
+	multiplayer.multiplayer_peer = p; _zera(); _solo_espectro = false
+	jogadores[1] = ui.nome(); placar[1] = 0; fila = [1]; ui.sala()
+
+func entra_sala(ip: String) -> void:
+	var p := ENetMultiplayerPeer.new()
+	if ip.strip_edges() == "" or p.create_client(ip.strip_edges(), PORTA) != OK: ui.aviso("Endereço inválido."); return
+	multiplayer.multiplayer_peer = p; _zera(); ui.conectando()
+
+@rpc("any_peer", "reliable")
+func entra(nome: String) -> void:
+	if not multiplayer.is_server(): return
+	var id := multiplayer.get_remote_sender_id()
+	if jogadores.has(id): return
+	jogadores[id] = nome.strip_edges().substr(0, 16) if nome.strip_edges() else "Jogador"; placar[id] = 0; fila.append(id)
+	lista.rpc(jogadores, placar, em_partida)
+
+@rpc("authority", "call_local", "reliable")
+func lista(j: Dictionary, p: Dictionary, jogando: bool) -> void:
+	jogadores = j; placar = p
+	if pecas.is_empty(): ui.sala(jogando and not multiplayer.is_server())
+
+func _saiu(id: int) -> void:
+	if not multiplayer.is_server(): return
+	jogadores.erase(id); placar.erase(id); fila.erase(id)
+	if em_partida:
+		if pecas[0].dono == id: _termina(false, "O fugitivo saiu da partida.")
+		else:
+			for p in pecas:
+				if p.dono == id: vira_robo.rpc(p.idx)
+	lista.rpc(jogadores, placar, em_partida)
+
+@rpc("authority", "call_local", "reliable")
+func vira_robo(i: int) -> void:
+	if pecas.is_empty(): return
+	var p := pecas[i]; p.dono = 0; p.poe(lab.mais_perto(Labirinto.celula(p.global_position)), p.yaw)
+
+func inicia() -> void:                 ## so o servidor
+	if not multiplayer.is_server(): return
+	var donos := [0, 0, 0, 0, 0]
+	if fila.is_empty(): donos[1 if _solo_espectro else 0] = 1
+	else:
+		for i in mini(fila.size(), 5): donos[i] = fila[i]
+		fila.append(fila.pop_front())  # na proxima rodada outro foge
+	em_partida = true
+	comeca.rpc(randi(), donos)
+
+# ------------------------------------------------------------------ rodada
+func _limpa() -> void:
+	_rodada += 1; rodando = false; medo = 0
+	for p in pecas: p.queue_free()
+	pecas.clear()
+	if fase: fase.queue_free(); fase = null
+	if _cena_menu: _cena_menu.queue_free(); _cena_menu = null
+	if _susto: _susto.queue_free(); _susto = null
+
+@rpc("authority", "call_local", "reliable")
+func comeca(semente: int, donos: Array) -> void:
+	_limpa(); em_partida = true
+	lab = Labirinto.new(semente); fase = _nova_fase(lab)
+	vidas = VIDAS; tempo = 0; aberto_portao = false; meta = int(fase.brasas.size() * PARTE_BRASAS)
+	for i in 5:
+		var p := Peca.new(); p.jogo = self; p.idx = i; p.dono = donos[i]; p.name = "peca%d" % i; add_child(p); pecas.append(p)
+	_posiciona()
+	var eu := minha(); var foge := eu != null and eu.fugitivo(); var caca := eu != null and not foge
+	mao.visible = foge; brilho.visible = caca
+	ambiente.ambient_light_energy = .22 if caca else .05; ambiente.ambient_light_color = Color(.9, .45, .4) if caca else Color(.45, .55, .8)
+	if caca: brilho.light_color = Visual.CORES[eu.idx - 1].lerp(Color.WHITE, .35)
+	if DisplayServer.get_name() != "headless": Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	ui.partida(); rodando = true
+
+func _nova_fase(l: Labirinto) -> Fase:
+	var f := Fase.new(l); f.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF; add_child(f); return f
+
+func minha() -> Peca:
+	for p in pecas:
+		if p.local(): return p
+	return null
+func controla() -> bool: return rodando and not ui.pausado
+func progresso() -> float: return clampf(float(fase.comida.size()) / meta, 0, 1) if fase else 0.0
+func nome_de(p: Peca) -> String: return jogadores.get(p.dono, "Espectro" if p.idx else "Fugitivo")
+
+func _posiciona() -> void:
+	var livre := 0.0
+	for d in 4:                          # olha para um corredor aberto
+		if lab.aberto.has(Labirinto.NASCE + Labirinto.DIRS[d]): livre = -d * PI / 2; break
+	pecas[0].poe(Labirinto.NASCE, livre)
+	const V: Array[Vector2i] = [Vector2i(9, 8), Vector2i(8, 9), Vector2i(10, 9), Vector2i(9, 10)]
+	for i in range(1, 5):
+		pecas[i].poe(V[i - 1], [0.0, PI / 2, -PI / 2, PI][i - 1])
+		pecas[i].preso = 4.0 if pecas[i].dono else [3.0, 9.0, 17.0, 27.0][i - 1]
+	pista = Labirinto.NASCE; pista_idade = 9.0
+
+func envia(p: Peca) -> void: _mv.rpc(p.idx, p.global_position, p.yaw, p.pitch, p.bits())
+
+@rpc("any_peer", "unreliable_ordered")
+func _mv(i: int, pos: Vector3, yaw: float, pitch: float, b: int) -> void:
+	if i < 0 or i >= pecas.size() or not pos.is_finite(): return
+	var de := multiplayer.get_remote_sender_id()
+	if de == (pecas[i].dono if pecas[i].dono else 1): pecas[i].recebe(pos, yaw, pitch, b)
+
+func _physics_process(dt: float) -> void:
+	if not rodando: return
+	tempo += dt; medo = maxf(medo - dt, 0)
+	if not multiplayer.is_server(): return
+	var f := pecas[0]; var pos := f.global_position; var c := Labirinto.celula(pos)
+	var perto := 99.0
+	for i in range(1, 5): perto = minf(perto, pecas[i].global_position.distance_to(pos))
+	pista_idade += dt
+	if f.lanterna or perto < 9 or (f.correndo and perto < 18): pista = lab.mais_perto(c); pista_idade = 0
+	for i in fase.brasas.size():
+		if not fase.comida.has(i) and absf(fase.brasas[i].x * 3 - pos.x) < 1.0 and absf(fase.brasas[i].y * 3 - pos.z) < 1.0:
+			come.rpc(i)
+			if not aberto_portao and fase.comida.size() >= meta: abre.rpc()
+	for i in 4:
+		if fase.no_poder[i].visible and Vector2(fase.no_poder[i].position.x - pos.x, fase.no_poder[i].position.z - pos.z).length() < 1.1: poder.rpc(i)
+	if aberto_portao and c == Labirinto.SAIDA: _termina(true, "O fugitivo escapou pelo portão."); return
+	for i in range(1, 5):
+		var e := pecas[i]
+		if e.preso > 0 and lab.na_cripta(Labirinto.celula(e.global_position)): continue
+		if Vector2(e.global_position.x - pos.x, e.global_position.z - pos.z).length() > 1.15: continue
+		if medo > 0: banido.rpc(i); _pontua(f.dono, 5)
+		else:
+			_pontua(e.dono, 10); pego.rpc(i, vidas - 1); _depois_do_susto(_rodada); return
+
+func _pontua(id: int, n: int) -> void:
+	if placar.has(id): placar[id] += n
+
+func _depois_do_susto(r: int) -> void:
+	await get_tree().create_timer(2.6).timeout
+	if r != _rodada or not em_partida: return
+	if vidas <= 0: _termina(false, "Os espectros se fartaram.")
+	else: renasce.rpc()
+
+func _termina(ganhou: bool, motivo: String) -> void:
+	if not em_partida: return
+	em_partida = false; _pontua(pecas[0].dono, fase.comida.size() / 5 + (25 if ganhou else 0)); fim.rpc(ganhou, motivo, placar); lista.rpc(jogadores, placar, false)
+
+@rpc("authority", "call_local", "reliable")
+func come(i: int) -> void:
+	if not fase: return
+	var c := fase.brasas[i]; fase.come(i)
+	Som.toca3d(fase, Labirinto.mundo(c) + Vector3.UP, "brasa", -6, 1.0 + .03 * (fase.comida.size() % 8), 14)
+
+@rpc("authority", "call_local", "reliable")
+func poder(i: int) -> void:
+	if not fase: return
+	fase.no_poder[i].visible = false; medo = DURACAO_MEDO; Som.toca(self, "poder", -3)
+	ui.recado("CACE OS ESPECTROS" if minha() and minha().fugitivo() else "FUJA DA LUZ", 2.5)
+
+@rpc("authority", "call_local", "reliable")
+func banido(i: int) -> void:
+	if pecas.is_empty(): return
+	var p := pecas[i]; Som.toca3d(self, p.global_position, "banido", 6, 1, 60)
+	if not p.local():                    # deixa um resto que se desfaz
+		var r := Visual.modelo("espectro"); add_child(r); r.global_transform = p.modelo.global_transform; var m := Visual.manto(true); m.set_shader_parameter("medo", 1.0)
+		for q in r.find_children("*", "MeshInstance3D", true, false):
+			q.visible = q.name in ["manto", "capuz"]; q.material_override = m
+		var t := create_tween(); t.tween_method(func(x: float) -> void: m.set_shader_parameter("some", x), 0.0, 1.05, .9); t.tween_callback(r.queue_free)
+	else: ui.recado("BANIDO PARA A CRIPTA", 2.5)
+	p.poe(Labirinto.CRIPTA); p.preso = 6.0
+
+@rpc("authority", "call_local", "reliable")
+func abre() -> void:
+	if not fase: return
+	aberto_portao = true; lab.aberto[Labirinto.SAIDA] = true; fase.abre_portao()
+	ui.recado("O PORTÃO NORTE ABRIU. CORRA!" if minha() and minha().fugitivo() else "O PORTÃO NORTE ABRIU. NÃO DEIXE ESCAPAR!", 4)
+
+@rpc("authority", "call_local", "reliable")
+func pego(i: int, restam: int) -> void:
+	if pecas.is_empty(): return
+	rodando = false; vidas = restam
+	if minha() and minha().fugitivo():
+		Som.toca(self, "susto", 0); pecas[i].modelo.visible = false   # o espectro do susto e outro, preso a camera
+		_susto = Visual.modelo("espectro"); camera.add_child(_susto); _susto.rotation.y = PI; _susto.position = Vector3(0, -1.84, -1.5); mao.visible = false
+		var l := OmniLight3D.new(); l.light_color = Visual.CORES[i - 1].lerp(Color.WHITE, .6); l.light_energy = 1.1; l.omni_range = 2.5; l.position = Vector3(.15, 1.45, -.75); _susto.add_child(l)
+		_susto.find_child("olhos*").material_override = pecas[i].olhos; ui.recado("", 0)
+		for b in ["espectro/braco_e", "espectro/braco_d"]: _susto.get_node(b).rotation.x = -.15
+		create_tween().tween_property(_susto, "position", Vector3(0, -1.83, -.50), .16).set_ease(Tween.EASE_OUT)
+		_tremor = 1.0; ui.escurece(1.3, 1.0)
+	else:
+		Som.toca3d(self, pecas[0].global_position, "susto", 0, 1, 90); ui.recado("%s PEGOU O FUGITIVO" % nome_de(pecas[i]).to_upper(), 2.5)
+
+@rpc("authority", "call_local", "reliable")
+func renasce() -> void:
+	if pecas.is_empty(): return
+	_tira_susto(); medo = 0; _posiciona(); rodando = true; ui.clareia()
+	ui.recado("RESTA 1 VIDA" if vidas == 1 else "RESTAM %d VIDAS" % vidas, 2.5)
+
+func _tira_susto() -> void:
+	if _susto: _susto.queue_free(); _susto = null
+	for p in pecas: p.modelo.visible = not p.local()
+	mao.visible = minha() != null and minha().fugitivo()
+
+@rpc("authority", "call_local", "reliable")
+func fim(ganhou: bool, motivo: String, p: Dictionary) -> void:
+	if pecas.is_empty(): return
+	rodando = false; em_partida = false; placar = p; _tira_susto(); mao.visible = false
+	var eu := minha(); var bom := eu == null or ganhou == eu.fugitivo()
+	Som.toca(self, "vitoria" if bom else "derrota", -4)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE; ui.fim(bom, motivo)
+
+func sai(msg := "") -> void:
+	multiplayer.multiplayer_peer.close.call_deferred(); multiplayer.set_deferred("multiplayer_peer", OfflineMultiplayerPeer.new())
+	em_partida = false; _zera(); _limpa(); _mostra_menu_3d(); Input.mouse_mode = Input.MOUSE_MODE_VISIBLE; ui.menu(msg)
+
+# ------------------------------------------------------------------ camera e clima
+func _mostra_menu_3d() -> void:
+	mao.visible = false; facho.visible = false; brilho.visible = false; ambiente.ambient_light_energy = .05; ambiente.ambient_light_color = Color(.45, .55, .8)
+	lab = Labirinto.new(11); _cena_menu = _nova_fase(lab)
+	var melhor := Vector2i(0, -1); var tam := 0
+	for d in Labirinto.DIRS:
+		var n := 0
+		while lab.aberto.has(Labirinto.NASCE + d * (n + 1)): n += 1
+		if n > tam: tam = n; melhor = d
+	var o := Labirinto.mundo(Labirinto.NASCE); var dir := Vector3(melhor.x, 0, melhor.y)
+	var e := Visual.modelo("espectro"); _cena_menu.add_child(e); e.position = o - dir * .1; e.rotation.y = atan2(-dir.x, -dir.z) + .12
+	for m in e.find_children("olhos*", "MeshInstance3D", true, false):
+		var x := StandardMaterial3D.new(); x.albedo_color = Visual.CORES[0]; x.emission_enabled = true; x.emission = Visual.CORES[0]; x.emission_energy_multiplier = 2.6; m.material_override = x
+	for i in _cena_menu.brasas.size():
+		if _cena_menu.brasas[i] in [Labirinto.NASCE + melhor, Labirinto.NASCE + melhor * 2]: _cena_menu.come(i)
+	camera.position = o + dir * 3.9 + Vector3(0, 1.35, 0); camera.look_at(o + Vector3(0, 1.45, 0)); camera.rotate_object_local(Vector3.UP, .30)
+
+func _process(dt: float) -> void:
+	_tremor = maxf(_tremor - dt * .8, 0)
+	if _susto: camera.h_offset = randf_range(-1, 1) * .03 * _tremor; camera.v_offset = randf_range(-1, 1) * .03 * _tremor
+	else: camera.h_offset = 0; camera.v_offset = 0
+	if pecas.is_empty(): ui.perigo = 0; return
+	var eu := minha(); if eu == null: return
+	var v := Vector2(eu.velocity.x, eu.velocity.z).length() if rodando else 0.0
+	_balanco += dt * (5.5 + v) * (1.0 if v > .5 else 0.0)
+	var amp := .035 if eu.fugitivo() else .0
+	var y := (1.62 if eu.fugitivo() else 1.85 + sin(tempo * 1.6) * .04) + sin(_balanco * 2) * amp * clampf(v / 4, 0, 1.4)
+	camera.global_position = eu.get_global_transform_interpolated().origin + Vector3(0, y, 0)
+	camera.rotation = Vector3(eu.pitch, eu.yaw, sin(_balanco) * .006 * clampf(v / 4, 0, 1))
+	camera.fov = lerpf(camera.fov, 82.0 if eu.correndo or eu.investida > 0 else 74.0, 1 - exp(-6 * dt))
+	if eu.fugitivo():
+		var giro := Vector2(wrapf(eu.yaw - _atraso.x, -PI, PI), eu.pitch - _atraso.y); _atraso += giro * (1 - exp(-11 * dt))
+		giro = giro.limit_length(.35); var b := Vector3(giro.y, giro.x, 0) * -.8
+		mao.rotation = b + Vector3(.05, .07, 0); mao.position = Vector3(.19 + sin(_balanco) * .008, -.20 + absf(cos(_balanco)) * .008, -.36); facho.rotation = b
+		facho.visible = eu.lanterna and _susto == null; facho.light_energy = 9.0 * (1.0 if fmod(tempo * 1.7, 13.0) > .35 or randf() > .5 else .35)
+		var p := 99.0
+		for i in range(1, 5): p = minf(p, eu.global_position.distance_to(pecas[i].global_position))
+		ui.perigo = clampf(1 - (p - 2) / 13, 0, 1) if medo <= 0 and rodando else 0.0
+		_batida -= dt
+		if ui.perigo > .05 and _batida <= 0: _batida = lerpf(1.15, .42, ui.perigo); Som.toca(self, "coracao", lerpf(-16, 3, ui.perigo)); ui.pulso = 1
+	else: ui.perigo = 0
