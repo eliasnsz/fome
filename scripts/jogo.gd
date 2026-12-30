@@ -55,7 +55,7 @@ func _ready() -> void:
 	ui = Interface.new(); ui.jogo = self; add_child(ui)
 	multiplayer.peer_disconnected.connect(_saiu)
 	multiplayer.peer_connected.connect(_chegou)
-	multiplayer.connected_to_server.connect(func() -> void: entra.rpc_id(1, ui.nome(), VERSAO))
+	multiplayer.connected_to_server.connect(func() -> void: entra.rpc_id(1, ui.nome(), versao()))
 	multiplayer.connection_failed.connect(func() -> void: sai("Não consegui conectar. Confira o IP e se a sala está aberta."))
 	multiplayer.server_disconnected.connect(func() -> void: sai("O anfitrião encerrou a sala."))
 	var a := AudioStreamPlayer.new(); a.stream = Som.fluxo("ambiente", true); a.volume_db = -9; add_child(a); a.play()
@@ -108,11 +108,14 @@ func cria_sala() -> void:
 	multiplayer.multiplayer_peer = p; _zera(); _solo_espectro = false
 	jogadores[1] = ui.nome(); placar[1] = 0; fila = [1]; ui.sala()
 
+static func build() -> int: return int(str(ProjectSettings.get_setting("application/config/version", "0")))   ## numero da publicacao; 0 fora dela
+static func versao() -> int: return VERSAO * 1000000 + build()
+
 func hospeda() -> void:                ## godot --headless --path . -- --servidor
 	var p := ENetMultiplayerPeer.new()
 	if p.create_server(PORTA, MAX_JOGADORES) != OK: printerr("Não consegui abrir a porta UDP %d. Já há outro servidor rodando?" % PORTA); get_tree().quit(1); return
 	multiplayer.multiplayer_peer = p; dedicado = true; _zera(); lider = 0; Engine.max_fps = 60; AudioServer.set_bus_mute(0, true)
-	print("Servidor do FOME aberto na porta UDP %d, versão %d." % [PORTA, VERSAO])
+	print("Servidor do FOME aberto na porta UDP %d, versão %d." % [PORTA, build()])
 
 func manda() -> bool: return lider == multiplayer.get_unique_id()
 func nova_rodada() -> void:            ## botao de quem manda na sala
@@ -130,15 +133,23 @@ func entra_sala(endereco: String) -> void:   ## IP ou nome, com :porta opcional
 	multiplayer.multiplayer_peer = p; _zera(); ui.conectando()
 
 @rpc("any_peer", "reliable")
-func entra(nome: String, versao := 0) -> void:
+func entra(nome: String, dele := 0) -> void:
 	if not multiplayer.is_server(): return
 	var id := multiplayer.get_remote_sender_id()
 	if jogadores.has(id): return
-	if versao != VERSAO: recusa.rpc_id(id, "Sua versão do jogo é diferente da do servidor. Atualizem o FOME."); return
+	if dele < versao(): recusa.rpc_id(id, "Sua versão do jogo é antiga. Feche e abra de novo para atualizar."); return
+	if dele > versao():
+		recusa.rpc_id(id, "O servidor está com uma versão antiga e vai se atualizar quando a sala esvaziar. Tente de novo em um minuto." if dedicado else "Quem criou a sala está com uma versão antiga. Peça para fechar e abrir o jogo de novo.")
+		if dedicado and jogadores.is_empty(): _atualiza_servidor()
+		return
 	jogadores[id] = nome.strip_edges().substr(0, 16) if nome.strip_edges() else "Jogador"; placar[id] = 0; fila.append(id)
 	if lider == 0: lider = id
 	if dedicado: print("Entrou: %s (%d na sala)" % [jogadores[id], jogadores.size()])
 	lista.rpc(jogadores, placar, em_partida, lider)
+
+func _atualiza_servidor() -> void:     ## sai; o servico do sistema baixa a versao nova e abre de novo
+	print("Saiu uma versão nova: reiniciando para atualizar."); await get_tree().create_timer(1.5).timeout
+	if jogadores.is_empty(): get_tree().quit()
 
 @rpc("authority", "reliable")
 func recusa(motivo: String) -> void: sai(motivo)

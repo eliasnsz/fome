@@ -1,5 +1,14 @@
 # FOME
 
+## Baixar
+
+- Windows: [FOME-windows.zip](https://github.com/eliasnsz/fome/releases/latest/download/FOME-windows.zip). Extraia tudo e abra o **JOGAR**.
+- Linux: [FOME-linux.tar.gz](https://github.com/eliasnsz/fome/releases/latest/download/FOME-linux.tar.gz). Extraia e rode `./jogar.sh`.
+
+É só uma vez: a cada abertura, o jogo procura a versão nova e se atualiza sozinho. Sem internet, abre a versão que já está na pasta.
+
+## O jogo
+
 Um jogador foge pelo labirinto escuro juntando brasas; os outros são os espectros. Com 60% das brasas o portão norte abre. São 3 vidas, e cada rodada tem um mapa novo.
 
 | | Fugitivo | Espectro |
@@ -21,7 +30,7 @@ Os armários (azuis no mapa) escondem o fugitivo: dentro deles ele some, e nem o
 1. Uma pessoa escolhe **Criar sala para amigos** e passa o endereço que aparece na tela.
 2. Os outros escolhem **Entrar em uma sala** e digitam esse endereço.
 
-Um foge e os outros caçam. Com menos de 5 pessoas, espectros automáticos completam a rodada. Todos precisam estar com a mesma versão do jogo.
+Um foge e os outros caçam. Com menos de 5 pessoas, espectros automáticos completam a rodada. O endereço fica guardado para a próxima vez. Todos precisam estar com a mesma versão do jogo: se alguém deixou o jogo aberto desde antes de uma atualização, é só fechar e abrir de novo.
 
 Na mesma rede funciona direto (aceite o aviso do firewall do Windows). De casas diferentes, usem uma rede virtual como Radmin VPN ou Tailscale, ou abram a porta UDP 24565 no roteador de quem criou a sala.
 
@@ -33,19 +42,21 @@ Uma máquina Linux (Ubuntu, Debian ou Arch) pode ficar com a sala sempre aberta,
 curl -fsSL https://raw.githubusercontent.com/eliasnsz/fome/main/servidor/instala.sh | sudo bash
 ```
 
-Libere também a porta UDP 24565 no firewall do provedor. Todos escolhem **Entrar em uma sala** e digitam o IP público da máquina. Quem entra primeiro é o líder e começa as rodadas; se sair, o próximo assume. Rode o mesmo comando para atualizar. Não há senha: quem souber o IP consegue entrar.
+Libere também a porta UDP 24565 no firewall do provedor. Todos escolhem **Entrar em uma sala** e digitam o IP público da máquina. Quem entra primeiro é o líder e começa as rodadas; se sair, o próximo assume. O servidor usa a mesma versão publicada dos jogadores. Quando alguém com uma versão mais nova tenta entrar e a sala está vazia, ele reinicia e se atualiza sozinho. Não há senha: quem souber o IP consegue entrar.
 
 Para abrir à mão, na pasta do projeto: `godot --headless --path . -- --servidor`
 
-## No Linux
-
-Com a Godot 4.8, na pasta do projeto: `godot --headless --import` na primeira vez e a cada atualização, depois `godot --path .`
-
 ## Mexer no jogo
 
+Com a Godot 4.8, na pasta do projeto: `godot --headless --import` na primeira vez e a cada mudança, depois `godot --path .`. Esta versão de teste só entra em salas criadas por ela mesma.
+
+Todo envio para a `main` roda `.github/workflows/publica.yml`: testa, empacota e publica para todos. Se um teste falhar, nada é publicado. Mudanças só em arquivos `.md` não publicam.
+
+- `lancador/`: o programa que atualiza e abre o jogo. É um projeto à parte e não se atualiza sozinho.
+- `pacote/`: os atalhos que vão no pacote.
 - `scripts/`: o jogo. Velocidades em `peca.gd`, regras em `jogo.gd`, mapa em `labirinto.gd`.
 - `servidor/`: instalador do servidor dedicado.
-- `tools/`: scripts do Blender que geram modelos, texturas e sons.
-- `tests/`: testes automáticos (`godot --headless --path . res://tests/teste.tscn -- mapas`).
+- `tools/`: scripts do Blender que geram modelos, texturas e sons, e `empacota.sh`, que monta os pacotes.
+- `tests/`: testes automáticos. Todos de uma vez: `tests/roda.sh <godot>`.
 
 A fonte Inter é distribuída sob a licença SIL OFL 1.1.

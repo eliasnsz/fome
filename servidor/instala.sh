@@ -4,7 +4,7 @@
 set -euo pipefail
 
 PASTA=/opt/fome
-REPO=https://github.com/eliasnsz/fome.git
+JOGO=https://github.com/eliasnsz/fome/releases/latest/download
 PORTA=24565
 BASE=https://github.com/godotengine/godot/releases/download/4.8-stable
 
@@ -20,9 +20,9 @@ esac
 echo "== Programas necessários"
 if command -v apt-get >/dev/null; then
 	apt-get update -q
-	DEBIAN_FRONTEND=noninteractive apt-get install -yq git curl unzip ca-certificates libfontconfig1
+	DEBIAN_FRONTEND=noninteractive apt-get install -yq curl unzip ca-certificates libfontconfig1
 elif command -v pacman >/dev/null; then
-	pacman -S --needed --noconfirm git curl unzip fontconfig
+	pacman -S --needed --noconfirm curl unzip fontconfig
 fi
 
 id fome >/dev/null 2>&1 || useradd --system --home-dir "$PASTA" --shell /usr/sbin/nologin fome
@@ -39,9 +39,10 @@ if [ ! -x "$PASTA/$NOME" ]; then
 fi
 
 echo "== Jogo"
-if [ -d "$PASTA/jogo/.git" ]; then como_fome git -C "$PASTA/jogo" pull --ff-only
-else como_fome git clone --depth 1 "$REPO" "$PASTA/jogo"; fi
-como_fome "$PASTA/$NOME" --headless --path "$PASTA/jogo" --import
+# o mesmo lançador dos jogadores baixa a versão publicada; ele roda de novo a cada início do serviço
+como_fome curl -fL --retry 3 -o "$PASTA/lancador.pck" "$JOGO/lancador.pck"
+ATUALIZA="$PASTA/$NOME --headless --main-pack $PASTA/lancador.pck -- --so-atualiza"
+como_fome $ATUALIZA
 
 echo "== Serviço"
 cat >/etc/systemd/system/fome.service <<FIM
@@ -53,7 +54,9 @@ Wants=network-online.target
 [Service]
 User=fome
 Environment=HOME=$PASTA
-ExecStart=$PASTA/$NOME --headless --path $PASTA/jogo -- --servidor
+ExecStartPre=-$ATUALIZA
+ExecStart=$PASTA/$NOME --headless --main-pack $PASTA/fome.pck -- --servidor
+TimeoutStartSec=300
 Restart=always
 RestartSec=3
 NoNewPrivileges=true

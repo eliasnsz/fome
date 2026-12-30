@@ -1,0 +1,82 @@
+# A cada envio para a main: testa, empacota e publica. O lançador dos jogadores baixa a publicação mais nova.
+# Se um teste falhar, nada é publicado e todos continuam na versão anterior.
+name: Publica
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publica
+
+env:
+  GODOT: Godot_v4.8-stable_linux.x86_64
+  SOMA: 3b56f9fe8f0ea24c9af9ed820d6f7897664aef4aa0fba5fa8cfc2ed6022782bba1a7a1ca69b940e680b0e942b3e154c651db1609c9eb9c96f31f2fad8352193b
+
+jobs:
+  publica:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Godot
+        run: |
+          curl -fsSL --retry 3 -o /tmp/godot.zip "https://github.com/godotengine/godot/releases/download/4.8-stable/$GODOT.zip"
+          echo "$SOMA  /tmp/godot.zip" | sha512sum -c -
+          unzip -q /tmp/godot.zip -d /tmp
+      - name: Testes
+        run: bash tests/roda.sh "/tmp/$GODOT" /tmp/registros
+      - name: Pacotes
+        run: bash tools/empacota.sh "/tmp/$GODOT" "$GITHUB_RUN_NUMBER" /tmp/saida
+      - name: Publicação
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-$GITHUB_RUN_NUMBER"
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "$TAG já foi publicada."; exit 0; fi
+          ANTES=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+          { echo "**Primeira vez?** Baixe o FOME-windows.zip, extraia tudo e abra o JOGAR. Depois disso o jogo se atualiza sozinho."; echo
+            git log --format="- %s" ${ANTES:+"$ANTES.."}HEAD | head -20; } > /tmp/notas.md
+          gh release create "$TAG" /tmp/saida/* --target "$GITHUB_SHA" --title "FOME, versão $GITHUB_RUN_NUMBER" --notes-file /tmp/notas.md --latest
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: registros
+          path: /tmp/registros
+
+  confere-windows:                # baixa como um amigo baixaria
+    needs: publica
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - shell: bash
+        run: |
+          B=https://github.com/${{ github.repository }}/releases/latest/download
+          curl -fsSL --retry 5 -o fome.zip "$B/FOME-windows.zip"; unzip -q fome.zip; cd FOME; ls -la
+          echo estragado > fome.pck
+          ./godot.exe --headless --main-pack lancador.pck -- --so-atualiza
+          curl -fsSL "$B/versao.json" | grep "$(sha256sum fome.pck | cut -c1-64)"
+
+  confere-servidor:               # instala o servidor dedicado em um Linux limpo
+    needs: publica
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: |
+          sudo bash servidor/instala.sh
+          sudo journalctl -u fome --no-pager | tee /tmp/fome.log
+          grep "Servidor do FOME aberto" /tmp/fome.log
+          sudo systemctl restart fome; sleep 8; systemctl is-active fome

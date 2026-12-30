@@ -90,6 +90,7 @@ func menu(msg := "") -> void:
 	_botao(v, "Caçar sozinho", func() -> void: _salva(); jogo.solo(true))
 	_botao(v, "Criar sala para amigos", func() -> void: _salva(); jogo.cria_sala())
 	_botao(v, "Entrar em uma sala", _entrar); _botao(v, "Ajustes", func() -> void: _ajustes(menu)); _botao(v, "Sair", func() -> void: get_tree().quit())
+	_vao(v, 4); v.add_child(_rotulo("Versão %d" % Jogo.build() if Jogo.build() else "Versão de teste, sem atualização automática", 16, CINZA))
 
 func _nada() -> void: pass
 func aviso(t: String) -> void: menu(t)

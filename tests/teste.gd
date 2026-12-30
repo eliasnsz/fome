@@ -190,6 +190,11 @@ func fotos7() -> void:                 ## sala cheia: lista, candeias, mapa e as
 		await espera(.5); await foto("3_cores%d" % i)
 	var c := Fase.candeias(6)[4]; var v := jogo.lab.vizinhos(c)[0]; p.poe(v, atan2(-(c - v).x, -(c - v).y)); await espera(.5); await foto("4_candeia"); jogo.rodando = true
 
+func futuro() -> void:                 ## cliente mais novo que o servidor dedicado vazio: e avisado, e o servidor sai para se atualizar
+	for k in multiplayer.connected_to_server.get_connections(): multiplayer.connected_to_server.disconnect(k.callable)
+	await espera(1.5); jogo.entra_sala("127.0.0.1"); await espera(1); jogo.entra.rpc_id(1, "novo", Jogo.versao() + 1); await espera(1)
+	confere(jogo.ui._msg.contains("se atualizar"), "versao nova nao foi avisada: '%s'" % jogo.ui._msg)
+
 func dedicado() -> void:               ## <0|1|2|intruso|depois>: clientes de um servidor aberto a parte com "-- --servidor"
 	var t := 0.0; jogo.ui._apelido = a[1]
 	if a[1] == "depois":               # a sala esvaziou: tem que estar zerada, e ele vira o lider
