@@ -20,6 +20,7 @@ env:
 
 jobs:
   publica:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -54,7 +55,7 @@ jobs:
           { echo "**Primeira vez?** Baixe o FOME-windows.zip, extraia tudo e abra o JOGAR. Depois disso o jogo se atualiza sozinho."; echo
             git log --format="- %s" ${ANTES:+"$ANTES.."}HEAD | head -20; } > /tmp/notas.md
           gh release create "$TAG" /tmp/saida/* --target "$GITHUB_SHA" --title "FOME, versão $GITHUB_RUN_NUMBER" --notes-file /tmp/notas.md --latest
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: registros
