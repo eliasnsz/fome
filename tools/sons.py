@@ -40,4 +40,7 @@ t = T(4); save("vitoria", fade(sum(np.sin(2 * np.pi * f * t) * np.minimum(np.max
 save("derrota", fade(sum(np.sin(2 * np.pi * np.cumsum(f * (1 - .12 * t / 4)) / SR) * np.exp(-t / 1.8) for f in (110, 116.5, 164.8, 55)) + band(4, 40, 200) * env(4, .01, 1.) * .5, .8), .8)
 save("clique", fade(band(.08, 1500, 6000) * env(.08, .001, .01)), .5)
 save("investida", fade(band(1., 250, 1600) * env(1., .12, .25)), .7)
+t = T(1.1); f = 210 + 90 * np.sin(2 * np.pi * 1.3 * t) + 60 * lfo(1.1, 9); g = sum(np.sin(2 * np.pi * np.cumsum(f * m) / SR + 3 * np.sin(2 * np.pi * 31 * t)) / m for m in (1, 2.4, 3.9, 6.1)) * (np.sin(2 * np.pi * 23 * t + 5 * t * t) > -.3) * np.minimum(t / .08, 1) * (t < .62) * .5
+g += band(1.1, 400, 2600) * .12 * (t < .62); k = int(.66 * SR); b = band(.44, 90, 900) * env(.44, .002, .06) * 3 + sum(np.sin(2 * np.pi * q * T(.44)) * np.exp(-T(.44) / .12) for q in (143, 317, 588)); g[k:k + b.size] += b[:g.size - k]; save("armario", fade(g), .75)
+save("sal", fade(band(.9, 3500, 9000) * env(.9, .03, .22) + band(.9, 1200, 2500) * env(.9, .01, .08) * .5, .2), .55)
 print("OK sons")

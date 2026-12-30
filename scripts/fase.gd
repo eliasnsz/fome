@@ -10,6 +10,11 @@ var no_poder: Array[Node3D] = []
 var grade: Node3D
 var trava: CollisionShape3D
 var luz_saida: OmniLight3D
+var armarios: Array[Dictionary] = []   ## cel, dir (parede), no, porta, resta (segundos ate poder usar de novo)
+var itens: Array[Dictionary] = []      ## tipo (0 isca, 1 sal), cel, no (some quando alguem pega)
+var sais := {}                         ## celula -> circulo de sal no chao
+var isca: Node3D                       ## a isca que esta andando
+var _passo_isca := 0.0
 var _pecas := {}
 var _mm_brasa: MultiMesh
 var _lampadas: Array[Dictionary] = []
@@ -26,7 +31,78 @@ func _ready() -> void:
 	var cena := (load("res://assets/models/cenario.glb") as PackedScene).instantiate()
 	for m in cena.find_children("*", "MeshInstance3D", true, false): _pecas[String(m.name)] = m.mesh
 	cena.free()
-	_casca(); _paredes(); _comida(); _luzes(); _portao()
+	_sorteia(); _casca(); _paredes(); _comida(); _luzes(); _portao(); _truques()
+
+# ------------------------------------------------------------------ truques do fugitivo
+const ARMARIOS := 7
+const ITENS := 4                       ## de cada tipo
+func _espalha(r: RandomNumberGenerator, cand: Array[Vector2i], n: int, longe: int, evita: Array[Vector2i]) -> Array[Vector2i]:
+	var s: Array[Vector2i] = []
+	for k in 900:
+		if s.size() >= n: break
+		var c := cand[r.randi() % cand.size()]
+		if not c in evita and s.all(func(u: Vector2i) -> bool: return absi(u.x - c.x) + absi(u.y - c.y) >= longe - k / 150): s.append(c)
+	return s
+
+func _parede_de(c: Vector2i) -> Array[Vector2i]:       ## lados da celula com parede de verdade
+	return Labirinto.DIRS.filter(func(d: Vector2i) -> bool: return not lab.aberto.has(c + d) and c + d != Labirinto.SAIDA)
+
+func _sorteia() -> void:               ## so usa a semente do mapa: todos os PCs chegam ao mesmo lugar
+	var r := RandomNumberGenerator.new(); r.seed = lab.rng.seed + 3
+	var cand: Array[Vector2i] = []
+	for c: Vector2i in lab.aberto:
+		if c.x > 0 and c.x < Labirinto.W - 1 and not lab.na_cripta(c) and c != Labirinto.NASCE and not poderes.has(c): cand.append(c)
+	var com_parede: Array[Vector2i] = cand.filter(func(c: Vector2i) -> bool: return not _parede_de(c).is_empty() and (absi(c.x - 9) > 2 or absi(c.y - 9) > 2))   # longe da porta da cripta
+	for c in _espalha(r, com_parede, ARMARIOS, 6, []):
+		var p := _parede_de(c); armarios.append({cel = c, dir = p[r.randi() % p.size()], resta = 0.0})
+	var usadas: Array[Vector2i] = []
+	for a in armarios: usadas.append(a.cel)
+	for c in _espalha(r, cand, ITENS * 2, 5, usadas): itens.append({tipo = itens.size() % 2, cel = c})
+
+func _malha(nome: String, pai: Node3D) -> MeshInstance3D:
+	var m := MeshInstance3D.new(); m.mesh = _pecas[nome]; pai.add_child(m)
+	for i in m.mesh.get_surface_count(): m.set_surface_override_material(i, Visual.mat(m.mesh.surface_get_material(i).resource_name))
+	return m
+
+func _truques() -> void:
+	var corpo := StaticBody3D.new(); add_child(corpo)
+	for a in armarios:
+		var d := Vector3(a.dir.x, 0, a.dir.y); var n := Node3D.new(); n.position = Labirinto.mundo(a.cel) + d * 1.5; n.rotation.y = atan2(-d.x, -d.z); add_child(n)
+		_malha("armario", n); a.no = n; a.porta = _malha("armario_porta", n); a.porta.position = Vector3(-.46, 0, .62)
+		_colisor(corpo, n.position - d * .31 + Vector3.UP * 1.05, Vector3(.62, 2.1, .94) if a.dir.x else Vector3(.94, 2.1, .62))
+	for t in itens:
+		var n := Node3D.new(); n.position = Labirinto.mundo(t.cel); add_child(n); t.no = n; _malha(["isca", "saco"][t.tipo], n).scale = Vector3.ONE * [1.6, 1.25][t.tipo]
+		var l := OmniLight3D.new(); l.light_color = Color(.65, .85, 1); l.light_energy = .7; l.omni_range = 2.2; l.position.y = .6; n.add_child(l)
+
+func armario_em(p: Vector3) -> int:    ## armario ao alcance da mao de quem esta em p, ou -1
+	for i in armarios.size():
+		if p.distance_to(dentro(i)) < 1.75: return i
+	return -1
+func armario_na(c: Vector2i) -> int:
+	for i in armarios.size():
+		if armarios[i].cel == c: return i
+	return -1
+func dentro(i: int) -> Vector3: return Labirinto.mundo(armarios[i].cel) + Vector3(armarios[i].dir.x, 0, armarios[i].dir.y) * 1.16
+
+func bate_porta(i: int) -> void:
+	var p: Node3D = armarios[i].porta; Som.toca3d(self, p.global_position, "armario", 2, randf_range(.92, 1.06), 26)
+	var t := create_tween(); t.tween_property(p, "rotation:y", -1.75, .22).set_ease(Tween.EASE_OUT); t.tween_property(p, "rotation:y", 0.0, .38).set_ease(Tween.EASE_IN)
+
+func solta_isca(de: Vector3, c: Vector2i) -> void:
+	tira_isca(); var n := Node3D.new(); n.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF; add_child(n); isca = n; _malha("isca", n).scale = Vector3.ONE * 1.6; n.position = de; _passo_isca = -1.7
+	n.rotation.y = randf() * TAU; var ate := Labirinto.mundo(c)
+	n.create_tween().tween_method(func(x: float) -> void: n.position = de.lerp(ate, x) + Vector3.UP * sin(x * PI) * .8, 0.0, 1.0, .55)
+func tira_isca() -> void:
+	if isca: isca.queue_free(); isca = null
+
+func poe_sal(c: Vector2i) -> void:
+	var n := Node3D.new(); n.position = Labirinto.mundo(c) + Vector3.UP * .004; n.rotation.y = c.x * 1.7 + c.y; add_child(n); sais[c] = n
+	_malha("sal", n).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; Som.toca3d(self, n.position, "sal", -2, 1, 14)
+func gasta_sal(c: Vector2i) -> void:
+	if not sais.has(c): return
+	var n: Node3D = sais[c]; sais.erase(c); Som.toca3d(self, n.position, "sal", 5, .7, 30)
+	var l := OmniLight3D.new(); l.light_color = Color(.8, .9, 1); l.light_energy = 5; l.omni_range = 5; l.position.y = .5; n.add_child(l)
+	var t := create_tween(); t.tween_property(l, "light_energy", 0.0, .7); t.parallel().tween_property(n, "scale", Vector3(1.25, .01, 1.25), .7); t.tween_callback(n.queue_free)
 
 func _multi(peca: String, tr: Array[Transform3D], sombra := true) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -75,7 +151,8 @@ func _paredes() -> void:
 					if linha_cano[y if d.y else x] and d.x + d.y < 0: cano.append(t)
 				if r.randf() < .22:
 					var lado := Vector3(r.randf_range(-1.1, 1.1), 0, r.randf_range(-1.1, 1.1)); if absf(lado.x) < .9 and absf(lado.z) < .9: lado.x = signf(lado.x) * 1.1
-					ent[r.randi() % 3].append(Transform3D(Basis(Vector3.UP, r.randf() * TAU).scaled(Vector3.ONE * r.randf_range(.5, 1.0)), o + lado))
+					var e := Transform3D(Basis(Vector3.UP, r.randf() * TAU).scaled(Vector3.ONE * r.randf_range(.5, 1.0)), o + lado); var tipo := r.randi() % 3
+					if armario_na(c) < 0: ent[tipo].append(e)          # entulho nao atravessa armario
 			elif x < 0 or x >= Labirinto.W:
 				if y == Labirinto.TUNEL_Y: _colisor(corpo, o + Vector3(signf(x) * 1.0, 1.5, 0), Vector3(3, 3, 3))
 			else: _colisor(corpo, o + Vector3(0, 1.5, 0), Vector3(3, 3, 3))
@@ -159,3 +236,6 @@ func _process(dt: float) -> void:
 		l.luz.light_energy = 5 * e; l.mat.emission_energy_multiplier = 6 * e
 	for i in no_poder.size():
 		if no_poder[i].visible: no_poder[i].rotation.y = _t * .8; no_poder[i].position.y = .75 + sin(_t * 2 + i) * .06
+	if isca:                            # as botinas imitam os passos de quem corre
+		_passo_isca += dt * 3.1; isca.get_child(0).position.y = absf(sin(_passo_isca * PI)) * .05 if _passo_isca > 0 else 0.0
+		if _passo_isca >= 1: _passo_isca -= 1; Som.toca3d(self, isca.position, "passo%d" % randi_range(1, 4), 2, randf_range(.9, 1.1), 26)

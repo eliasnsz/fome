@@ -22,6 +22,8 @@ static func mat(nome: String) -> Material:
 		"borracha": m.albedo_color = Color(.03, .03, .03); m.roughness = .5
 		"metal_escuro": m.albedo_color = Color(.07, .07, .08); m.metallic = .8; m.roughness = .35
 		"lente_escura": m.albedo_color = Color(.02, .03, .03); m.metallic = .4; m.roughness = .05
+		"estopa": m.albedo_color = Color(.36, .27, .16); m.roughness = 1
+		"sal": m.albedo_color = Color(.92, .91, .86); m.roughness = .9; m.emission_enabled = true; m.emission = Color(.75, .8, .9); m.emission_energy_multiplier = .10
 		"vazio": m.albedo_color = Color.BLACK; m.roughness = 1; m.metallic_specular = 0
 		"lente": _brilho(m, Color(1, .93, .8), 4)
 		"bulbo": _brilho(m, Color(1, .62, .28), 6)

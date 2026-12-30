@@ -3,12 +3,18 @@ extends Node3D
 ## Sala, regras e rede. O servidor (quem criou a sala) decide tudo que importa: brasas, capturas, vitoria.
 
 const PORTA := 24565
-const VERSAO := 3                       ## mude quando a rede mudar: versoes diferentes nao entram na mesma sala
+const VERSAO := 4                       ## mude quando a rede mudar: versoes diferentes nao entram na mesma sala
 const MAX_JOGADORES := 7                ## 1 fugitivo e ate 6 espectros
 const MIN_PECAS := 5                    ## com menos gente, robos completam ate aqui
 const VIDAS := 3
 const PARTE_BRASAS := .6               ## fracao das brasas que abre o portao
 const DURACAO_MEDO := 8.0
+const AR := 12.0                       ## segundos que da para ficar dentro de um armario
+const DESCANSO := 20.0                 ## depois disso o mesmo armario serve de novo
+const DURACAO_ISCA := 8.0
+const SAL_PRENDE := 5.0
+const REVISTA := 2.0                   ## tempo que um espectro perde abrindo um armario vazio
+const MAX_ITEM := 2                    ## de cada tipo, no bolso
 
 var ui: Interface
 var camera: Camera3D
@@ -33,6 +39,13 @@ var aberto_portao := false
 var pista := Vector2i.ZERO
 var pista_idade := 0.0
 var meta := 1
+var escondido := -1                    ## armario em que o fugitivo esta, ou -1
+var ar := 0.0
+var bolsa: Array[int] = [1, 1]         ## iscas e sais do fugitivo
+var isca_tempo := 0.0
+var isca_cel := Vector2i.ZERO
+var suspeito := -1                     ## servidor: armario em que um espectro viu o fugitivo entrar
+var _dentro := -1                      ## armario invisivel para quem olha de dentro dele
 var _batida := 0.0
 var _balanco := 0.0
 var _tremor := 0.0
@@ -56,10 +69,10 @@ func _ready() -> void:
 	if "--servidor" in OS.get_cmdline_user_args(): hospeda()
 
 func _teclas() -> void:
-	var t := {frente = [KEY_W, KEY_UP], tras = [KEY_S, KEY_DOWN], esquerda = [KEY_A, KEY_LEFT], direita = [KEY_D, KEY_RIGHT], correr = [KEY_SHIFT], habilidade = [KEY_F], mapa = [KEY_TAB, KEY_M]}
+	var t := {frente = [KEY_W, KEY_UP], tras = [KEY_S, KEY_DOWN], esquerda = [KEY_A, KEY_LEFT], direita = [KEY_D, KEY_RIGHT], correr = [KEY_SHIFT], habilidade = [KEY_F], interagir = [KEY_E], isca = [KEY_Q], sal = [KEY_R], mapa = [KEY_TAB, KEY_M]}
 	var eixo := {esquerda = [0, -1], direita = [0, 1], frente = [1, -1], tras = [1, 1], olhar_e = [2, -1], olhar_d = [2, 1], olhar_c = [3, -1], olhar_b = [3, 1], correr = [5, 1]}
-	var bot := {habilidade = JOY_BUTTON_X, mapa = JOY_BUTTON_Y, correr = JOY_BUTTON_LEFT_STICK}
-	for a: String in ["frente", "tras", "esquerda", "direita", "correr", "habilidade", "mapa", "olhar_e", "olhar_d", "olhar_c", "olhar_b"]:
+	var bot := {interagir = JOY_BUTTON_A, isca = JOY_BUTTON_LEFT_SHOULDER, sal = JOY_BUTTON_RIGHT_SHOULDER, habilidade = JOY_BUTTON_X, mapa = JOY_BUTTON_Y, correr = JOY_BUTTON_LEFT_STICK}
+	for a: String in ["frente", "tras", "esquerda", "direita", "correr", "habilidade", "interagir", "isca", "sal", "mapa", "olhar_e", "olhar_d", "olhar_c", "olhar_b"]:
 		InputMap.add_action(a, .2)
 		for k: int in t.get(a, []): var e := InputEventKey.new(); e.physical_keycode = k as Key; InputMap.action_add_event(a, e)
 		if eixo.has(a): var e := InputEventJoypadMotion.new(); e.axis = eixo[a][0]; e.axis_value = eixo[a][1]; InputMap.action_add_event(a, e)
@@ -188,7 +201,7 @@ func _limpa() -> void:
 func comeca(semente: int, donos: Array) -> void:
 	_limpa(); em_partida = true
 	lab = Labirinto.new(semente); fase = _nova_fase(lab, donos.size() - 1)
-	vidas = VIDAS; tempo = 0; aberto_portao = false; meta = int(fase.brasas.size() * PARTE_BRASAS)
+	vidas = VIDAS; tempo = 0; aberto_portao = false; bolsa = [1, 1]; meta = int(fase.brasas.size() * PARTE_BRASAS)
 	for i in donos.size():
 		var p := Peca.new(); p.jogo = self; p.idx = i; p.dono = donos[i]; p.name = "peca%d" % i; add_child(p); pecas.append(p)
 	_posiciona()
@@ -211,7 +224,7 @@ func progresso() -> float: return clampf(float(fase.comida.size()) / meta, 0, 1)
 func nome_de(p: Peca) -> String: return jogadores.get(p.dono, "Espectro" if p.idx else "Fugitivo")
 
 func _posiciona() -> void:
-	var livre := 0.0
+	var livre := 0.0; escondido = -1; _dentro = -1; suspeito = -1; isca_tempo = 0; fase.tira_isca()
 	for d in 4:                          # olha para um corredor aberto
 		if lab.aberto.has(Labirinto.NASCE + Labirinto.DIRS[d]): livre = -d * PI / 2; break
 	pecas[0].poe(Labirinto.NASCE, livre)
@@ -232,12 +245,21 @@ func _mv(i: int, pos: Vector3, yaw: float, pitch: float, b: int) -> void:
 func _physics_process(dt: float) -> void:
 	if not rodando: return
 	tempo += dt; medo = maxf(medo - dt, 0)
+	for a in fase.armarios: a.resta = maxf(a.resta - dt, 0)
+	if escondido >= 0: ar = maxf(ar - dt, 0)
+	if isca_tempo > 0:
+		isca_tempo -= dt
+		if isca_tempo <= 0: fase.tira_isca()
 	if not multiplayer.is_server(): return
 	var f := pecas[0]; var pos := f.global_position; var c := Labirinto.celula(pos)
 	var perto := 99.0
 	for i in range(1, pecas.size()): perto = minf(perto, pecas[i].global_position.distance_to(pos))
 	pista_idade += dt
-	if f.lanterna or perto < 9 or (f.correndo and perto < 18): pista = lab.mais_perto(c); pista_idade = 0
+	if isca_tempo > 0 and (escondido >= 0 or perto >= 6): pista = isca_cel; pista_idade = 0
+	elif escondido < 0 and (f.lanterna or perto < 9 or (f.correndo and perto < 18)): pista = lab.mais_perto(c); pista_idade = 0
+	_confere_truques(pos)
+	if not rodando: return
+	if escondido >= 0: return            # la dentro ninguem encosta nele nem ele em nada
 	for i in fase.brasas.size():
 		if not fase.comida.has(i) and absf(fase.brasas[i].x * 3 - pos.x) < 1.0 and absf(fase.brasas[i].y * 3 - pos.z) < 1.0:
 			come.rpc(i)
@@ -247,11 +269,119 @@ func _physics_process(dt: float) -> void:
 	if aberto_portao and c == Labirinto.SAIDA: _termina(true, "O fugitivo escapou pelo portão."); return
 	for i in range(1, pecas.size()):
 		var e := pecas[i]
-		if e.preso > 0 and lab.na_cripta(Labirinto.celula(e.global_position)): continue
+		if e.preso > 0 and (medo <= 0 or lab.na_cripta(Labirinto.celula(e.global_position))): continue   # preso no sal nao pega ninguem
 		if Vector2(e.global_position.x - pos.x, e.global_position.z - pos.z).length() > 1.15: continue
 		if medo > 0: banido.rpc(i); _pontua(f.dono, 5)
-		else:
-			_pontua(e.dono, 10); pego.rpc(i, vidas - 1); _depois_do_susto(_rodada); return
+		else: _pega(e); return
+
+func _pega(e: Peca) -> void: _pontua(e.dono, 10); pego.rpc(e.idx, vidas - 1); _depois_do_susto(_rodada)
+
+# ------------------------------------------------------------------ truques: pedidos vao ao servidor, que decide e avisa todos
+func faz(o_que: String) -> void:
+	if multiplayer.is_server(): age(minha(), o_que)
+	else: _pede.rpc_id(1, o_que)
+
+@rpc("any_peer", "reliable")
+func _pede(o_que: String) -> void:
+	if not multiplayer.is_server(): return
+	var de := multiplayer.get_remote_sender_id()
+	for p in pecas:
+		if p.dono == de: age(p, o_que); return
+
+func age(p: Peca, o_que: String, para := Vector2i.ZERO) -> void:   ## so no servidor. para: direcao da isca (padrao: para onde ele olha)
+	if not rodando or p == null or p.preso > 0: return
+	var pos := p.global_position; var c := Labirinto.celula(pos)
+	if o_que == "armario" and escondido >= 0 and p.fugitivo(): sai_armario.rpc(); return
+	if o_que == "armario":
+		var a := fase.armario_em(pos)
+		if a < 0: return
+		if p.fugitivo():
+			if fase.armarios[a].resta > 0: return
+			var viram := pecas.slice(1).any(func(e: Peca) -> bool: return e.preso <= 0 and medo <= 0 and ve(e, p))
+			esconde.rpc(a); suspeito = a if viram else -1
+		elif medo <= 0:
+			if a == suspeito: suspeito = -1
+			if a == escondido: _pega(p)
+			else: vazio.rpc(p.idx, a)
+	elif not p.fugitivo() or escondido >= 0 or lab.na_cripta(c) or not lab.aberto.has(c): return
+	elif o_que == "isca" and bolsa[0] > 0 and isca_tempo <= 0:
+		if para == Vector2i.ZERO: var f := Basis(Vector3.UP, p.yaw) * Vector3.FORWARD; para = Vector2i(int(signf(f.x)), 0) if absf(f.x) > absf(f.z) else Vector2i(0, int(signf(f.z)))
+		for k in 4:                      # voa ate 4 celulas, ou ate bater na parede
+			if not lab.aberto.has(c + para) or lab.na_cripta(c + para): break
+			c += para
+		joga_isca.rpc(pos + Vector3.UP * 1.2, c)
+	elif o_que == "sal" and bolsa[1] > 0 and not fase.sais.has(c): joga_sal.rpc(c)
+
+func ve(e: Peca, f: Peca) -> bool:     ## o espectro enxerga o fugitivo? mesmo corredor, sem parede no meio, olhando para ele
+	var a := Labirinto.celula(e.global_position); var b := Labirinto.celula(f.global_position); var d := b - a
+	if d == Vector2i.ZERO: return true
+	if (d.x != 0 and d.y != 0) or (d.length() > 1 and (Basis(Vector3.UP, e.yaw) * Vector3.FORWARD).dot(Vector3(d.x, 0, d.y)) < 0): return false
+	if d.length() * Labirinto.TAM > (15 if f.lanterna else 8): return false
+	var u := d.sign()
+	while a != b:
+		a += u
+		if not lab.aberto.has(a): return false
+	return true
+
+func _confere_truques(pos: Vector3) -> void:
+	if escondido >= 0 and ar <= 0: sai_armario.rpc()
+	if escondido < 0:
+		for i in fase.itens.size():
+			var t := fase.itens[i]
+			if t.no.visible and bolsa[t.tipo] < MAX_ITEM and t.no.position.distance_to(pos) < 1.2: pega_item.rpc(i)
+	for e: Peca in pecas.slice(1):
+		if e.preso > 0: continue
+		var c := Labirinto.celula(e.global_position); var chao := e.global_position * Vector3(1, 0, 1)
+		if isca_tempo > 0 and chao.distance_to(Labirinto.mundo(isca_cel)) < 1.2: pisa_isca.rpc()
+		if fase.sais.has(c) and chao.distance_to(Labirinto.mundo(c)) < 1.3: prende.rpc(e.idx, c)
+
+@rpc("authority", "call_local", "reliable")
+func esconde(a: int) -> void:
+	if pecas.is_empty(): return
+	var f := pecas[0]; var d: Vector2i = fase.armarios[a].dir; escondido = a; ar = AR; f.lanterna = false; f.correndo = false; f.movendo = false
+	f.poe(fase.armarios[a].cel, atan2(d.x, d.y), fase.dentro(a) - Labirinto.mundo(fase.armarios[a].cel)); fase.bate_porta(a)
+	if f.local(): _dentro = a
+
+@rpc("authority", "call_local", "reliable")
+func sai_armario() -> void:            ## por vontade propria ou porque o ar acabou
+	if pecas.is_empty() or escondido < 0: return
+	var f := pecas[0]; var a := fase.armarios[escondido]; a.resta = DESCANSO; fase.bate_porta(escondido)
+	if f.local() and ar <= 0: ui.recado("SEM AR", 1.5)
+	escondido = -1; _dentro = -1; suspeito = -1; f.poe(a.cel, f.yaw, Vector3(a.dir.x, 0, a.dir.y) * .25)
+
+@rpc("authority", "call_local", "reliable")
+func vazio(i: int, a: int) -> void:    ## um espectro abriu um armario sem ninguem
+	if pecas.is_empty(): return
+	var e := pecas[i]; e.preso = REVISTA; e.motivo = "busca"; e.investida = 0; fase.bate_porta(a)
+
+@rpc("authority", "call_local", "reliable")
+func pega_item(i: int) -> void:
+	if not fase: return
+	var t := fase.itens[i]; t.no.visible = false; bolsa[t.tipo] += 1
+	if minha() and minha().fugitivo(): Som.toca(self, "clique", 2); ui.recado(["ISCA: Q PARA JOGAR", "SAL: R PARA ESPALHAR"][t.tipo], 2)
+
+@rpc("authority", "call_local", "reliable")
+func joga_isca(de: Vector3, c: Vector2i) -> void:
+	if not fase: return
+	bolsa[0] -= 1; isca_cel = c; isca_tempo = DURACAO_ISCA; fase.solta_isca(de, c)
+
+@rpc("authority", "call_local", "reliable")
+func pisa_isca() -> void:
+	if not fase: return
+	isca_tempo = 0; Som.toca3d(fase, Labirinto.mundo(isca_cel), "clique", 4, .6, 20); fase.tira_isca()
+
+@rpc("authority", "call_local", "reliable")
+func joga_sal(c: Vector2i) -> void:
+	if fase: bolsa[1] -= 1; fase.poe_sal(c)
+
+@rpc("authority", "call_local", "reliable")
+func prende(i: int, c: Vector2i) -> void:
+	if pecas.is_empty(): return
+	var e := pecas[i]; e.preso = SAL_PRENDE; e.motivo = "sal"; e.investida = 0; fase.gasta_sal(c)
+
+func rastro(eu: Peca) -> Variant:      ## o que o faro mostra: o fugitivo, a isca no lugar dele, ou nada se ele esta escondido
+	if isca_tempo > 0: return Labirinto.mundo(isca_cel)
+	return null if escondido >= 0 or eu.fugitivo() else pecas[0].global_position
 
 func _pontua(id: int, n: int) -> void:
 	if placar.has(id): placar[id] += n
@@ -300,6 +430,7 @@ func abre() -> void:
 func pego(i: int, restam: int) -> void:
 	if pecas.is_empty(): return
 	rodando = false; vidas = restam
+	if escondido >= 0: fase.bate_porta(escondido); escondido = -1
 	if minha() and minha().fugitivo():
 		Som.toca(self, "susto", 0); pecas[i].modelo.visible = false   # o espectro do susto e outro, preso a camera
 		_susto = Visual.modelo("espectro"); camera.add_child(_susto); _susto.rotation.y = PI; _susto.position = Vector3(0, -1.84, -1.5); mao.visible = false
@@ -363,12 +494,14 @@ func _process(dt: float) -> void:
 	var y := (1.62 if eu.fugitivo() else 1.85 + sin(tempo * 1.6) * .04) + sin(_balanco * 2) * amp * clampf(v / 4, 0, 1.4)
 	camera.global_position = eu.get_global_transform_interpolated().origin + Vector3(0, y, 0)
 	camera.rotation = Vector3(eu.pitch, eu.yaw, sin(_balanco) * .006 * clampf(v / 4, 0, 1))
+	for a in fase.armarios.size(): fase.armarios[a].no.visible = a != _dentro
 	camera.fov = lerpf(camera.fov, 82.0 if eu.correndo or eu.investida > 0 else 74.0, 1 - exp(-6 * dt))
 	if eu.fugitivo():
 		var giro := Vector2(wrapf(eu.yaw - _atraso.x, -PI, PI), eu.pitch - _atraso.y); _atraso += giro * (1 - exp(-11 * dt))
 		giro = giro.limit_length(.35); var b := Vector3(giro.y, giro.x, 0) * -.8
 		mao.rotation = b + Vector3(.05, .07, 0); mao.position = Vector3(.19 + sin(_balanco) * .008, -.20 + absf(cos(_balanco)) * .008, -.36); facho.rotation = b
-		facho.visible = eu.lanterna and _susto == null; facho.light_energy = 9.0 * (1.0 if fmod(tempo * 1.7, 13.0) > .35 or randf() > .5 else .35)
+		if rodando: mao.visible = escondido < 0
+		facho.visible = eu.lanterna and _susto == null and escondido < 0; facho.light_energy = 9.0 * (1.0 if fmod(tempo * 1.7, 13.0) > .35 or randf() > .5 else .35)
 		var p := 99.0
 		for i in range(1, pecas.size()): p = minf(p, eu.global_position.distance_to(pecas[i].global_position))
 		ui.perigo = clampf(1 - (p - 2) / 13, 0, 1) if medo <= 0 and rodando else 0.0

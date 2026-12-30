@@ -91,6 +91,33 @@ def cenario():
             for q in bm.verts: q.co += noise.noise_vector(q.co * 9) * .02
             pc.append(boxuv(obj("e", bm, "concreto", False)))
         join("entulho%d" % v, pc)
+    # armario: costas na parede (y = 0), frente para -Y; a porta gira na dobradica
+    A, F, L = 2.08, -.62, .47
+    pc = [box("l", (.03, .58, A), (s * (L - .015), F / 2 - .01, A / 2), "ferro", .006) for s in (-1, 1)] + [box("f", (2 * L, .03, A), (0, -.03, A / 2), "ferro", .006)]
+    pc += [box("t", (2 * L + .04, .64, .04), (0, F / 2, A), "ferro", .01), box("b", (2 * L, .60, .10), (0, F / 2, .05), "ferro", .01), box("p", (2 * L - .1, .025, .025), (0, F / 2, 1.88), "ferro", .004)]; join("armario", pc)
+    P = 2 * L - .02; pc = [box("m", (.09, .028, A - .14), (x, 0, (A + .08) / 2), "ferro", .006) for x in (.045, P - .045)]
+    pc += [box("c", (P, .022, h), (P / 2, 0, z), "ferro", .006) for h, z in ((1.16, .69), (.26, 1.92))] + [box("q", (.05, .05, .17), (P - .06, -.03, 1.02), "metal_escuro", .01)]
+    for k in range(8):
+        o = box("r", (P - .16, .055, .012), (0, 0, 0), "ferro", .003); o.data.transform(Matrix.Translation((P / 2, 0, 1.31 + k * .066)) @ Matrix.Rotation(.6, 4, "X")); boxuv(o)
+        for q in o.data.uv_layers[0].data: q.uv = (q.uv[0] + k * .37, q.uv[1])       # cada ripa com um pedaco da textura: sem mancha continua
+        pc.append(o)
+    join("armario_porta", pc)
+    # isca: caixa de corda com duas botinas que batem no chao
+    pc = [box("c", (.20, .15, .13), (0, 0, .20), "ferro", .02), tubo("k", [(0, .07, .21), (0, .15, .21)], [.010] * 2, "metal_escuro", 8)]
+    pc += [tubo("a", [(s * .035 + .03 * math.cos(a), .155, .21 + .03 * math.sin(a)) for a in [i * pi / 5 for i in range(11)]], [.007] * 11, "metal_escuro", 6) for s in (-1, 1)]
+    for s, z in ((-1, 0), (1, .035)): pc += [tubo("b", [(s * .055, 0, .15), (s * .055, 0, .05 + z)], [.030, .036], "borracha", 12), box("pe", (.075, .15, .055), (s * .055, -.035, .028 + z), "borracha", .02)]
+    join("isca", pc)
+    # sal: o saco para pegar e o circulo no chao
+    join("saco", [tubo("s", [(0, 0, 0), (0, 0, .02), (0, 0, .09), (0, 0, .17), (0, 0, .21), (0, 0, .25)], [.07, .11, .125, .085, .035, .075], "estopa", 18), tubo("n", [(0, 0, .20), (0, 0, .222)], [.046] * 2, "luva", 14)])
+    bm = bmesh.new(); N = 90; rs = []
+    for i in range(N):
+        a = 2 * pi * i / N; d = Vector((math.cos(a), math.sin(a), 0)); r = 1.0 + .07 * noise.noise(d * 2.1); w = .075 + .05 * noise.noise(d * 6 + Vector((9, 0, 0))); h = .022 + .012 * noise.noise(d * 9)
+        rs.append([bm.verts.new(d * (r + e * w) + Vector((0, 0, z * h))) for e, z in ((-1, 0), (-.35, .8), (0, 1), (.4, .75), (1, 0))])
+    for i in range(N):
+        for k in range(4): bm.faces.new((rs[i][k], rs[i][k + 1], rs[(i + 1) % N][k + 1], rs[(i + 1) % N][k]))
+    for k in range(120):
+        a, r = random.random() * 2 * pi, random.gauss(1, .12); bmesh.ops.create_cube(bm, size=random.uniform(.008, .02), matrix=Matrix.Translation((r * math.cos(a), r * math.sin(a), .006)) @ Matrix.Rotation(random.random() * 3, 4, "Z"))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces); obj("sal", bm, "sal")
     export("cenario")
 
 # ---------------------------------------------------------------- espectro

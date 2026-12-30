@@ -23,7 +23,8 @@ var investida := 0.0                   ## tempo restante da investida
 var recarga := 0.0
 var faro := 0.0
 var recarga_faro := 0.0
-var preso := 0.0                       ## parado (na cripta) por tantos segundos
+var preso := 0.0                       ## parado (na cripta, no sal ou revistando) por tantos segundos
+var motivo := ""                       ## "sal", "busca" ou "" (cripta)
 var modelo: Node3D
 var facho: SpotLight3D
 var voz: AudioStreamPlayer3D
@@ -72,9 +73,9 @@ static func novo_facho() -> SpotLight3D:
 	var l := SpotLight3D.new(); l.light_color = Color(1, .92, .78); l.light_energy = 9; l.spot_range = 19; l.spot_angle = 27; l.spot_angle_attenuation = .7; l.spot_attenuation = 1.1
 	l.shadow_enabled = true; l.shadow_blur = 1.2; l.light_volumetric_fog_energy = 1.4; return l
 
-func poe(c: Vector2i, olha := 0.0) -> void:      ## coloca numa celula sem deslizar
-	cel = c; prox = c; volta = 0; velocity = Vector3.ZERO
-	global_position = Labirinto.mundo(c); _rede_pos = global_position; _ant = global_position
+func poe(c: Vector2i, olha := 0.0, desvio := Vector3.ZERO) -> void:      ## coloca numa celula sem deslizar
+	cel = c; prox = c; volta = 0; velocity = Vector3.ZERO; motivo = ""
+	global_position = Labirinto.mundo(c) + desvio; _rede_pos = global_position; _ant = global_position
 	yaw = olha; _rede_yaw = olha; pitch = 0; rotation.y = yaw; reset_physics_interpolation()
 
 func velocidade() -> float:
@@ -88,10 +89,14 @@ func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventMouseMotion:
 		yaw = wrapf(yaw - e.relative.x * .0022 * jogo.ui.sensibilidade, -PI, PI); pitch = clampf(pitch - e.relative.y * .0022 * jogo.ui.sensibilidade, -1.35, 1.35)
 	elif e.is_action_pressed("habilidade"):
-		if fugitivo(): lanterna = not lanterna; Som.toca(self, "clique")
+		if fugitivo():
+			if jogo.escondido < 0: lanterna = not lanterna; Som.toca(self, "clique")
 		elif recarga_faro <= 0: faro = 3.0; recarga_faro = 20.0; Som.toca(self, "coracao", 4)
 	elif e.is_action_pressed("correr") and not fugitivo() and recarga <= 0 and jogo.medo <= 0 and preso <= 0:
 		investida = .8; recarga = 7.0; Som.toca3d(self, global_position, "investida", 4)
+	elif e.is_action_pressed("interagir"): jogo.faz("armario")
+	elif fugitivo() and e.is_action_pressed("isca"): jogo.faz("isca")
+	elif fugitivo() and e.is_action_pressed("sal"): jogo.faz("sal")
 
 func _physics_process(dt: float) -> void:
 	preso = maxf(preso - dt, 0); investida = maxf(investida - dt, 0); recarga = maxf(recarga - dt, 0); faro = maxf(faro - dt, 0); recarga_faro = maxf(recarga_faro - dt, 0)
@@ -109,6 +114,10 @@ func _anda_local(dt: float) -> void:
 	if jogo.controla() and preso <= 0:
 		yaw = wrapf(yaw - olhar.x, -PI, PI); pitch = clampf(pitch - olhar.y, -1.35, 1.35)
 		v = Input.get_vector("esquerda", "direita", "frente", "tras")
+	if fugitivo() and jogo.escondido >= 0:                            # no armario so da para espiar pela fresta
+		var d: Vector2i = jogo.fase.armarios[jogo.escondido].dir; var frente := atan2(d.x, d.y)
+		yaw = frente + clampf(wrapf(yaw - frente, -PI, PI), -.75, .75); pitch = clampf(pitch, -.35, .3)
+		velocity = Vector3.ZERO; correndo = false; movendo = false; folego = minf(folego + dt / 7.0, 1); return
 	if fugitivo():
 		correndo = v.length() > .1 and Input.is_action_pressed("correr") and not cansado
 		folego = clampf(folego + (-dt / FOLEGO if correndo else dt / 7.0), 0, 1)
@@ -133,6 +142,7 @@ func _anda_remoto(dt: float) -> void:
 	global_position = global_position.lerp(_rede_pos, 1 - exp(-14 * dt)); yaw = lerp_angle(yaw, _rede_yaw, 1 - exp(-14 * dt)); rotation.y = yaw
 
 func recebe(p: Vector3, y: float, pi: float, bits: int) -> void:
+	if fugitivo() and jogo.escondido >= 0: _rede_yaw = y; return          # pacotes atrasados nao o tiram do armario
 	_rede_pos = p; _rede_yaw = y; pitch = pi; lanterna = bits & 1; correndo = bits & 2; movendo = bits & 4
 	if multiplayer.is_server(): cel = Labirinto.celula(p)
 func bits() -> int: return int(lanterna) | int(correndo) << 1 | int(movendo) << 2
@@ -141,6 +151,10 @@ func bits() -> int: return int(lanterna) | int(correndo) << 1 | int(movendo) << 
 func _anda_robo(dt: float) -> void:
 	movendo = preso <= 0
 	if preso > 0: return
+	if fugitivo() and jogo.escondido >= 0:                            # espera os espectros se afastarem
+		movendo = false; correndo = false; folego = minf(folego + dt / 7.0, 1)
+		if jogo.ar < Jogo.AR - 3 and _mais_perto_de_mim() > 13: jogo.age(self, "armario")
+		return
 	var falta := velocidade() * dt
 	while falta > 0:
 		var destino := Labirinto.mundo(cel + Vector2i(volta, 0)) if volta else Labirinto.mundo(prox)
@@ -156,7 +170,17 @@ func _anda_robo(dt: float) -> void:
 			volta = 0 if absi(prox.x - cel.x) <= 1 else (-1 if cel.x == 0 else 1)
 			if prox == cel: break
 
+func _mais_perto_de_mim() -> float:
+	var m := 99.0
+	for e: Peca in jogo.pecas.slice(1):
+		if e.preso <= 0: m = minf(m, e.global_position.distance_to(global_position))
+	return m
+
 func _caca(veio: Vector2i) -> Vector2i:
+	var arm := jogo.fase.armario_na(cel)                              # viu entrar: vai direto; sem rastro: as vezes abre o que esta no caminho
+	if arm >= 0 and jogo.medo <= 0 and (arm == jogo.suspeito or (jogo.pista_idade > 3 and jogo.pista_idade < 20 and randf() < .06)):
+		jogo.age(self, "armario")
+		if not jogo.rodando: return cel
 	var l := jogo.lab; var op := l.vizinhos(cel)
 	if op.size() > 1 and not l.na_cripta(cel): op.erase(veio)
 	op = op.filter(func(c: Vector2i) -> bool: return not l.na_cripta(c) or l.na_cripta(cel))   # saiu da cripta, nao volta
@@ -172,8 +196,9 @@ func _alvo_espectro() -> Vector2i:
 	const CANTOS: Array[Vector2i] = [Vector2i(17, 1), Vector2i(1, 1), Vector2i(17, 17), Vector2i(1, 17)]
 	if fmod(jogo.tempo, 26.0) < 6.0: return CANTOS[(idx - 1) % 4]         # respiro: cada um vai para o seu canto
 	var p := jogo.pista
+	if jogo.suspeito >= 0: return jogo.fase.armarios[jogo.suspeito].cel
 	if jogo.pista_idade > 3.0:                                        # perdeu o rastro: ronda perto do ultimo ponto
-		if cel == alvo or alvo == Vector2i.ZERO or randf() < .08: alvo = jogo.lab.mais_perto(p + Vector2i(randi_range(-5, 5), randi_range(-5, 5)))
+		if cel == alvo or alvo == Vector2i.ZERO or randf() < .08: alvo = jogo.lab.mais_perto(p + Vector2i(randi_range(-7, 7), randi_range(-7, 7)))
 		return alvo
 	alvo = Vector2i.ZERO
 	match idx:
@@ -189,11 +214,11 @@ func _foge(veio: Vector2i) -> Vector2i:             ## fugitivo automatico
 	else:
 		for i in jogo.fase.brasas.size():
 			if not jogo.fase.comida.has(i) and d0.get(jogo.fase.brasas[i], 9999) < m: m = d0[jogo.fase.brasas[i]]; meta = jogo.fase.brasas[i]
-	var perigo := {}
+	var perigo := {}; var perto := 99    # passos ate o espectro solto mais proximo
 	for k in range(1, jogo.pecas.size()):
 		var e := jogo.pecas[k]
 		if e.preso <= 0 and jogo.medo < 1:
-			var de := l.distancias(l.mais_perto(e.cel))
+			var de := l.distancias(l.mais_perto(e.cel)); perto = mini(perto, de.get(cel, 99))
 			for c: Vector2i in de: perigo[c] = maxf(perigo.get(c, 0.0), 60.0 / (1 + de[c]) if de[c] < 7 else 0.0)
 	if perigo.get(cel, 0.0) > 0 and jogo.medo <= 0:                   # cercado: vale mais correr para uma candeia
 		m = 9
@@ -205,6 +230,13 @@ func _foge(veio: Vector2i) -> Vector2i:             ## fugitivo automatico
 		if n < nota: nota = n; melhor = c
 	if perigo.get(cel, 0.0) > 11 and folego > 0: correndo = true
 	folego = clampf(folego + (-.14 if correndo else .10), 0, 1)
+	if perto <= 3 and jogo.bolsa[1] > 0: jogo.age(self, "sal")
+	elif perto <= 6 and jogo.bolsa[0] > 0:
+		var outro := l.vizinhos(cel).filter(func(c: Vector2i) -> bool: return c != melhor and absi(c.x - cel.x) <= 1)
+		if outro: jogo.age(self, "isca", outro.pick_random() - cel)
+	elif perto >= 3 and perto <= 6 and jogo.fase.armario_na(cel) >= 0 and not jogo.pecas.slice(1).any(func(e: Peca) -> bool: return jogo.ve(e, self)):
+		jogo.age(self, "armario")
+		if jogo.escondido >= 0: return cel
 	return melhor
 
 # ------------------------------------------------------------------ aparencia
@@ -214,7 +246,7 @@ func _process(dt: float) -> void:
 	if v > 30: v = 0
 	_fase += dt * clampf(v, 0, 7) * 2.1
 	if fugitivo():
-		facho.visible = lanterna and not local()
+		facho.visible = lanterna and not local(); if not local(): modelo.visible = jogo.escondido < 0
 		if modelo.visible:
 			var a := sin(_fase) * clampf(v / 4, 0, 1) * .7
 			modelo.get_node("fugitivo/perna_e").rotation.x = a; modelo.get_node("fugitivo/perna_d").rotation.x = -a; modelo.get_node("fugitivo/braco_e").rotation.x = -a * .7
