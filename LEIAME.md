@@ -8,19 +8,13 @@ Um jogador foge pelo labirinto escuro juntando brasas; os outros são os espectr
 | Shift | correr (gasta fôlego) | investida (7 s de recarga) |
 | F ou botão direito | liga e desliga a lanterna | farejar o fugitivo (20 s de recarga) |
 | E | entra e sai do armário | revista o armário |
-| Q | joga a isca | |
-| R | espalha sal | |
 | Tab | mapa | mapa |
 
 F11 alterna tela cheia. Controle também funciona. As candeias (pontos amarelos no mapa) deixam os espectros vulneráveis por 8 segundos. São 8 com até 4 espectros, 10 com 5 e 12 com 6.
 
-## Truques do fugitivo
+## Armários
 
-- **Armário** (azul no mapa): dentro dele o fugitivo some, e nem o faro o encontra. O ar dura 12 segundos, e depois o armário fica emperrado por 20. Se um espectro vir a entrada, ou revistar o armário certo, pega. Revistar um armário vazio custa 2 segundos ao espectro.
-- **Isca**: botinas de corda que imitam os passos do fugitivo por 8 segundos e enganam o faro. Um espectro que chega perto acaba com ela.
-- **Sal**: um círculo no chão que prende por 5 segundos o primeiro espectro que pisar. Preso, ele não pega ninguém.
-
-O fugitivo começa com uma isca e um sal, acha mais pelo labirinto e carrega até 2 de cada. Só ele vê os itens no mapa. No controle: A armário, LB isca, RB sal.
+Os armários (azuis no mapa) escondem o fugitivo: dentro deles ele some, e nem o faro o encontra. O ar dura 12 segundos, e depois o armário fica emperrado por 20. Se um espectro vir a entrada, ou revistar o armário certo, pega. Revistar um armário vazio custa 2 segundos ao espectro. No controle, o botão é o A.
 
 ## Jogar com amigos (até 7)
 

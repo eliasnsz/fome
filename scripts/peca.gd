@@ -23,8 +23,8 @@ var investida := 0.0                   ## tempo restante da investida
 var recarga := 0.0
 var faro := 0.0
 var recarga_faro := 0.0
-var preso := 0.0                       ## parado (na cripta, no sal ou revistando) por tantos segundos
-var motivo := ""                       ## "sal", "busca" ou "" (cripta)
+var preso := 0.0                       ## parado (na cripta ou revistando) por tantos segundos
+var motivo := ""                       ## "busca" ou "" (cripta)
 var modelo: Node3D
 var facho: SpotLight3D
 var voz: AudioStreamPlayer3D
@@ -94,9 +94,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif recarga_faro <= 0: faro = 3.0; recarga_faro = 20.0; Som.toca(self, "coracao", 4)
 	elif e.is_action_pressed("correr") and not fugitivo() and recarga <= 0 and jogo.medo <= 0 and preso <= 0:
 		investida = .8; recarga = 7.0; Som.toca3d(self, global_position, "investida", 4)
-	elif e.is_action_pressed("interagir"): jogo.faz("armario")
-	elif fugitivo() and e.is_action_pressed("isca"): jogo.faz("isca")
-	elif fugitivo() and e.is_action_pressed("sal"): jogo.faz("sal")
+	elif e.is_action_pressed("interagir"): jogo.interage()
 
 func _physics_process(dt: float) -> void:
 	preso = maxf(preso - dt, 0); investida = maxf(investida - dt, 0); recarga = maxf(recarga - dt, 0); faro = maxf(faro - dt, 0); recarga_faro = maxf(recarga_faro - dt, 0)
@@ -153,7 +151,7 @@ func _anda_robo(dt: float) -> void:
 	if preso > 0: return
 	if fugitivo() and jogo.escondido >= 0:                            # espera os espectros se afastarem
 		movendo = false; correndo = false; folego = minf(folego + dt / 7.0, 1)
-		if jogo.ar < Jogo.AR - 3 and _mais_perto_de_mim() > 13: jogo.age(self, "armario")
+		if jogo.ar < Jogo.AR - 3 and _mais_perto_de_mim() > 13: jogo.age(self)
 		return
 	var falta := velocidade() * dt
 	while falta > 0:
@@ -179,7 +177,7 @@ func _mais_perto_de_mim() -> float:
 func _caca(veio: Vector2i) -> Vector2i:
 	var arm := jogo.fase.armario_na(cel)                              # viu entrar: vai direto; sem rastro: as vezes abre o que esta no caminho
 	if arm >= 0 and jogo.medo <= 0 and (arm == jogo.suspeito or (jogo.pista_idade > 3 and jogo.pista_idade < 20 and randf() < .06)):
-		jogo.age(self, "armario")
+		jogo.age(self)
 		if not jogo.rodando: return cel
 	var l := jogo.lab; var op := l.vizinhos(cel)
 	if op.size() > 1 and not l.na_cripta(cel): op.erase(veio)
@@ -230,12 +228,8 @@ func _foge(veio: Vector2i) -> Vector2i:             ## fugitivo automatico
 		if n < nota: nota = n; melhor = c
 	if perigo.get(cel, 0.0) > 11 and folego > 0: correndo = true
 	folego = clampf(folego + (-.14 if correndo else .10), 0, 1)
-	if perto <= 3 and jogo.bolsa[1] > 0: jogo.age(self, "sal")
-	elif perto <= 6 and jogo.bolsa[0] > 0:
-		var outro := l.vizinhos(cel).filter(func(c: Vector2i) -> bool: return c != melhor and absi(c.x - cel.x) <= 1)
-		if outro: jogo.age(self, "isca", outro.pick_random() - cel)
-	elif perto >= 3 and perto <= 6 and jogo.fase.armario_na(cel) >= 0 and not jogo.pecas.slice(1).any(func(e: Peca) -> bool: return jogo.ve(e, self)):
-		jogo.age(self, "armario")
+	if perto >= 3 and perto <= 6 and jogo.fase.armario_na(cel) >= 0 and not jogo.pecas.slice(1).any(func(e: Peca) -> bool: return jogo.ve(e, self)):
+		jogo.age(self)
 		if jogo.escondido >= 0: return cel
 	return melhor
 

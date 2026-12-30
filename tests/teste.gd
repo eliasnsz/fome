@@ -28,9 +28,9 @@ func mapas() -> void:
 		confere(becos == 0, "mapa %d com %d becos" % [s, becos])
 		confere(Labirinto.new(s).aberto == l.aberto, "mapa %d nao se repete" % s)
 		var f := Fase.new(l, 6); f._sorteia(); var g := Fase.new(Labirinto.new(s), 6); g._sorteia(); var ocupa := {}
-		confere(f.armarios.size() == Fase.ARMARIOS and f.itens.size() == Fase.ITENS * 2, "mapa %d com %d armarios e %d itens" % [s, f.armarios.size(), f.itens.size()])
-		confere(str(f.armarios) == str(g.armarios) and str(f.itens) == str(g.itens), "mapa %d sorteia truques diferentes em cada PC" % s)
-		for x in f.armarios + f.itens: confere(d.has(x.cel) and not l.na_cripta(x.cel) and not ocupa.has(x.cel) and not f.poderes.has(x.cel), "mapa %d: truque em lugar ruim %s" % [s, x.cel]); ocupa[x.cel] = true
+		confere(f.armarios.size() == Fase.ARMARIOS, "mapa %d com %d armarios" % [s, f.armarios.size()])
+		confere(str(f.armarios) == str(g.armarios), "mapa %d sorteia armarios diferentes em cada PC" % s)
+		for x in f.armarios: confere(d.has(x.cel) and not l.na_cripta(x.cel) and not ocupa.has(x.cel) and not f.poderes.has(x.cel), "mapa %d: armario em lugar ruim %s" % [s, x.cel]); ocupa[x.cel] = true
 		for x in f.armarios: confere(not l.aberto.has(x.cel + x.dir), "mapa %d: armario sem parede" % s)
 		f.free(); g.free()
 
@@ -53,44 +53,29 @@ func robos() -> void:                  ## partidas inteiras so com robos, em tem
 func aperta(acao: String) -> void:     ## tecla de verdade, passando pelo mesmo caminho do jogador
 	var e := InputEventAction.new(); e.action = acao; e.pressed = true; Input.parse_input_event(e); await espera(.15); e = InputEventAction.new(); e.action = acao; Input.parse_input_event(e); await espera(.1)
 
-func truques() -> void:                ## regras de armario, isca e sal, sozinho
+func armarios() -> void:               ## regras dos armarios, sozinho
 	jogo.solo(false); await espera(.3); var f := jogo.fase; var p := jogo.minha(); var a := f.armarios[0]
 	for e in jogo.pecas.slice(1): e.preso = 999
 	var e1 := jogo.pecas[1]; var longe: Vector2i = f.armarios.back().cel
 	p.poe(a.cel); await aperta("interagir"); confere(jogo.escondido == 0, "nao entrou no armario"); confere(jogo.suspeito == -1 and not p.lanterna, "entrada devia ser secreta")
 	var idade := jogo.pista_idade; var pos := p.global_position; Input.action_press("frente"); await espera(.5); Input.action_release("frente")
-	confere(p.global_position == pos, "andou dentro do armario"); confere(jogo.pista_idade > idade + .3, "os espectros sentem quem esta no armario"); confere(jogo.rastro(e1) == null, "faro acha quem esta no armario")
+	confere(p.global_position == pos, "andou dentro do armario"); confere(jogo.pista_idade > idade + .3, "os espectros sentem quem esta no armario")
 	e1.poe(a.cel); e1.preso = 0; e1.dono = 99; await espera(.4); confere(jogo.vidas == 3 and jogo.rodando, "pego atraves da porta"); e1.preso = 999; e1.dono = 0
 	await aperta("interagir"); confere(jogo.escondido == -1, "nao saiu do armario"); confere(jogo.vidas == 3, "espectro preso pegou"); await aperta("interagir"); confere(jogo.escondido == -1, "armario devia estar emperrado")
-	e1.poe(longe); a = f.armarios[1]; p.poe(a.cel); jogo.age(p, "armario"); confere(jogo.escondido == 1, "segundo armario"); jogo.ar = .2; await espera(.5); confere(jogo.escondido == -1, "ficou sem ar e nao saiu")
+	e1.poe(longe); a = f.armarios[1]; p.poe(a.cel); jogo.age(p); confere(jogo.escondido == 1, "segundo armario"); jogo.ar = .2; await espera(.5); confere(jogo.escondido == -1, "ficou sem ar e nao saiu")
 	# revista: vazio prende por um instante, cheio pega
-	a = f.armarios[2]; var o := f.armarios[3]; e1.poe(o.cel); e1.preso = 0; e1.dono = 99; jogo.age(e1, "armario"); confere(e1.preso > 1 and e1.motivo == "busca" and jogo.vidas == 3, "revista em armario vazio")
-	p.poe(a.cel); jogo.age(p, "armario"); e1.poe(a.cel); e1.preso = 0; jogo.age(e1, "armario"); confere(jogo.vidas == 2 and jogo.escondido == -1, "revista em armario cheio nao pegou"); await espera(3); confere(jogo.rodando and jogo.escondido == -1, "nao renasceu")
+	a = f.armarios[2]; var o := f.armarios[3]; e1.poe(o.cel); e1.preso = 0; e1.dono = 99; jogo.age(e1); confere(e1.preso > 1 and e1.motivo == "busca" and jogo.vidas == 3, "revista em armario vazio")
+	p.poe(a.cel); jogo.age(p); e1.poe(a.cel); e1.preso = 0; jogo.age(e1); confere(jogo.vidas == 2 and jogo.escondido == -1, "revista em armario cheio nao pegou"); await espera(3); confere(jogo.rodando and jogo.escondido == -1, "nao renasceu")
 	for e in jogo.pecas.slice(1): e.preso = 999
 	# visto entrando
-	a = f.armarios[4]; var d := jogo.lab.vizinhos(a.cel)[0]; var u: Vector2i = a.cel - d; p.poe(a.cel); e1.poe(d, atan2(-u.x, -u.y)); e1.dono = 99; e1.preso = 0; e1.global_position -= Vector3(u.x, 0, u.y) * .4; jogo.age(p, "armario"); confere(jogo.suspeito == 4, "espectro ao lado nao viu entrar"); jogo.sai_armario.rpc()
-	f.armarios[4].resta = 0; e1.yaw += PI; jogo.lab.aberto[d] = true; e1.poe(longe); jogo.age(p, "armario"); confere(jogo.suspeito == -1 and jogo.escondido == 4, "espectro longe viu entrar"); jogo.sai_armario.rpc(); e1.preso = 999
-	# isca: engana a pista e o faro; pisada, acaba
-	p.poe(Labirinto.NASCE); var q := jogo.lab.vizinhos(Labirinto.NASCE)[0] - Labirinto.NASCE; p.yaw = atan2(-q.x, -q.y); jogo.bolsa = [1, 1]; p.lanterna = true; await aperta("isca")
-	confere(jogo.isca_tempo > 0 and jogo.bolsa[0] == 0 and jogo.isca_cel != Labirinto.NASCE and f.isca != null, "isca nao saiu"); confere(jogo.pista == jogo.isca_cel, "robos nao seguem a isca"); confere(jogo.rastro(e1) == Labirinto.mundo(jogo.isca_cel), "faro nao segue a isca")
-	await aperta("isca"); confere(jogo.bolsa[0] == 0, "isca sem ter"); e1.poe(jogo.isca_cel); e1.preso = 0; await espera(.2); confere(jogo.isca_tempo <= 0 and f.isca == null, "isca nao foi pisada"); e1.preso = 999
-	# sal: prende uma vez, e quem esta preso nao pega
-	await aperta("sal"); var c := Labirinto.celula(p.global_position); confere(f.sais.has(c) and jogo.bolsa[1] == 0, "sal nao caiu"); var v := jogo.vidas; e1.poe(c); e1.preso = 0; await espera(.3)
-	confere(e1.preso > 2 and e1.motivo == "sal" and not f.sais.has(c), "sal nao prendeu"); confere(jogo.vidas == v and jogo.rodando, "preso no sal pegou o fugitivo")
-	e1.preso = 0; await espera(.2); confere(jogo.vidas == v - 1, "solto do sal, tinha que pegar"); await espera(3)
-	for e in jogo.pecas.slice(1): e.preso = 999
-	jogo.bolsa = [0, 0]; p.poe(f.itens[0].cel); await espera(.2); p.poe(f.itens[1].cel); await espera(.2); confere(jogo.bolsa == [1, 1] and not f.itens[0].no.visible, "itens nao entraram no bolso: %s" % [jogo.bolsa])
-	jogo.bolsa = [2, 2]; p.poe(f.itens[2].cel); await espera(.2); confere(f.itens[2].no.visible and jogo.bolsa == [2, 2], "bolso passou do limite")
-	jogo.age(e1, "isca"); jogo.age(e1, "sal"); confere(jogo.bolsa == [2, 2], "espectro usou item")
-func fotos_truques() -> void:          ## <pasta>: armario, fresta, itens, isca, sal e mapa
+	a = f.armarios[4]; var d := jogo.lab.vizinhos(a.cel)[0]; var u: Vector2i = a.cel - d; p.poe(a.cel); e1.poe(d, atan2(-u.x, -u.y)); e1.dono = 99; e1.preso = 0; e1.global_position -= Vector3(u.x, 0, u.y) * .4; jogo.age(p); confere(jogo.suspeito == 4, "espectro ao lado nao viu entrar"); jogo.sai_armario.rpc()
+	f.armarios[4].resta = 0; e1.yaw += PI; jogo.lab.aberto[d] = true; e1.poe(longe); jogo.age(p); confere(jogo.suspeito == -1 and jogo.escondido == 4, "espectro longe viu entrar"); jogo.sai_armario.rpc(); e1.preso = 999
+func fotos_armarios() -> void:         ## <pasta>: inicio, armario, fresta, mapa e revista
 	seed(4); jogo.solo(false); jogo._limpa(); jogo.em_partida = true; jogo.comeca(4, [1, 0, 0, 0, 0]); await espera(.6); await foto("1_inicio"); var p := jogo.minha(); var f := jogo.fase
 	for e in jogo.pecas.slice(1): e.preso = 999
 	var a := f.armarios[0]; var olha := atan2(-a.dir.x, -a.dir.y); p.poe(a.cel, olha, Vector3(a.dir.x, 0, a.dir.y) * -1.0); await espera(.5); await foto("2_armario")
-	p.poe(a.cel, olha); f.bate_porta(0); await espera(.25); await foto("3_porta"); jogo.age(p, "armario"); var e1 := jogo.pecas[1]; e1.poe(a.cel, atan2(a.dir.x, a.dir.y) + PI, Vector3(a.dir.x, 0, a.dir.y) * -.9); e1.preso = 999; await espera(1.0); await foto("4_fresta"); jogo.sai_armario.rpc()
+	p.poe(a.cel, olha); f.bate_porta(0); await espera(.25); await foto("3_porta"); jogo.age(p); var e1 := jogo.pecas[1]; e1.poe(a.cel, atan2(a.dir.x, a.dir.y) + PI, Vector3(a.dir.x, 0, a.dir.y) * -.9); e1.preso = 999; await espera(1.0); await foto("4_fresta"); jogo.sai_armario.rpc()
 	e1.poe(Vector2i(9, 9)); e1.preso = 999
-	for k in 2:
-		var c: Vector2i = f.itens[k].cel; var v := jogo.lab.vizinhos(c)[0]; var d := c - v; p.poe(c, atan2(-d.x, -d.y), Vector3(d.x, 0, d.y) * -1.4); p.pitch = -.6; await espera(.5); await foto("5_item%d" % k)
-	var c := Labirinto.NASCE; var q := jogo.lab.vizinhos(c)[0] - c; p.poe(c, atan2(-q.x, -q.y)); jogo.bolsa = [2, 2]; jogo.joga_sal.rpc(c + q); jogo.joga_isca.rpc(p.global_position + Vector3.UP, c + q); p.pitch = -.35; await espera(1.2); await foto("6_sal_isca")
 	Input.action_press("mapa"); await espera(.3); await foto("7_mapa"); Input.action_release("mapa")
 	jogo._limpa(); jogo.em_partida = true; jogo.comeca(4, [0, 1, 0, 0, 0]); p = jogo.minha(); f = jogo.fase; a = f.armarios[0]; jogo.pecas[0].preso = 999; p.poe(a.cel, olha, Vector3(a.dir.x, 0, a.dir.y) * -.4); p.preso = 0; await espera(.6); await foto("8_espectro_armario")
 	jogo.vazio.rpc(1, 0); await espera(.25); await foto("9_vazio")
@@ -109,7 +94,7 @@ func anfitriao() -> void:
 	confere(jogo.fila[0] != 1, "fugitivo nao mudou"); jogo.inicia(); await espera(5)
 	confere(jogo.pecas[0].dono != 1, "segunda rodada com o mesmo fugitivo"); confere(jogo.escondido == 2 and not jogo.pecas[0].modelo.visible, "servidor nao viu Bia se esconder")
 	confere(jogo.pecas[0].global_position.distance_to(jogo.fase.dentro(2)) < .1, "Bia fora do armario no servidor"); await espera(3)
-	confere(jogo.escondido == -1 and jogo.isca_tempo > 0 and jogo.fase.sais.size() == 1, "servidor nao viu Bia sair e usar os itens: %s" % [[jogo.escondido, jogo.isca_tempo, jogo.fase.sais]])
+	confere(jogo.escondido == -1 and jogo.fase.armarios[2].resta > 0, "servidor nao viu Bia sair")
 	confere(jogo.jogadores.size() == 2, "saida nao registrada"); await espera(1.5)
 
 func cliente() -> void:
@@ -131,8 +116,7 @@ func cliente() -> void:
 func _bia() -> void:
 	var p := jogo.minha(); await espera(1); p.poe(jogo.fase.armarios[2].cel); await espera(.6); await aperta("interagir"); await espera(.5)
 	confere(jogo.escondido == 2 and p.global_position.distance_to(jogo.fase.dentro(2)) < .1, "Bia nao entrou no armario"); await espera(3.6)
-	await aperta("interagir"); await espera(.4); confere(jogo.escondido == -1, "Bia nao saiu"); await aperta("isca"); await aperta("sal"); await espera(.3)
-	confere(jogo.bolsa == [0, 0] and jogo.isca_tempo > 0 and jogo.fase.sais.size() == 1, "itens de Bia nao funcionaram: %s" % [jogo.bolsa]); await espera(2)
+	await aperta("interagir"); await espera(.4); confere(jogo.escondido == -1, "Bia nao saiu"); await espera(2.8)
 
 func foto(n: String) -> void:
 	await RenderingServer.frame_post_draw; get_viewport().get_texture().get_image().save_jpg(a[1] + "/" + n + ".jpg", .85)
@@ -161,7 +145,7 @@ func equilibrio() -> void:             ## <semente> <espectros> <pressao 0|1>: t
 			await get_tree().physics_frame
 			if a[3] == "2": _como_gente(t)
 			t += .8 / 12
-			if a[3] != "0" and jogo.escondido < 0 and jogo.isca_tempo <= 0: jogo.pista = jogo.lab.mais_perto(jogo.pecas[0].cel); jogo.pista_idade = 0; jogo.tempo = 10
+			if a[3] != "0" and jogo.escondido < 0: jogo.pista = jogo.lab.mais_perto(jogo.pecas[0].cel); jogo.pista_idade = 0; jogo.tempo = 10
 			if Time.get_ticks_msec() - ini > 45000: break
 		if jogo.em_partida: break
 		n += 1; fugas += int(jogo.vidas > 0); soma += t; luzes += jogo.fase.no_poder.filter(func(x: Node3D) -> bool: return not x.visible).size()

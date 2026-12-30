@@ -102,22 +102,6 @@ def cenario():
         for q in o.data.uv_layers[0].data: q.uv = (q.uv[0] + k * .37, q.uv[1])       # cada ripa com um pedaco da textura: sem mancha continua
         pc.append(o)
     join("armario_porta", pc)
-    # isca: caixa de corda com duas botinas que batem no chao
-    pc = [box("c", (.20, .15, .13), (0, 0, .20), "ferro", .02), tubo("k", [(0, .07, .21), (0, .15, .21)], [.010] * 2, "metal_escuro", 8)]
-    pc += [tubo("a", [(s * .035 + .03 * math.cos(a), .155, .21 + .03 * math.sin(a)) for a in [i * pi / 5 for i in range(11)]], [.007] * 11, "metal_escuro", 6) for s in (-1, 1)]
-    for s, z in ((-1, 0), (1, .035)): pc += [tubo("b", [(s * .055, 0, .15), (s * .055, 0, .05 + z)], [.030, .036], "borracha", 12), box("pe", (.075, .15, .055), (s * .055, -.035, .028 + z), "borracha", .02)]
-    join("isca", pc)
-    # sal: o saco para pegar e o circulo no chao
-    join("saco", [tubo("s", [(0, 0, 0), (0, 0, .02), (0, 0, .09), (0, 0, .17), (0, 0, .21), (0, 0, .25)], [.07, .11, .125, .085, .035, .075], "estopa", 18), tubo("n", [(0, 0, .20), (0, 0, .222)], [.046] * 2, "luva", 14)])
-    bm = bmesh.new(); N = 90; rs = []
-    for i in range(N):
-        a = 2 * pi * i / N; d = Vector((math.cos(a), math.sin(a), 0)); r = 1.0 + .07 * noise.noise(d * 2.1); w = .075 + .05 * noise.noise(d * 6 + Vector((9, 0, 0))); h = .022 + .012 * noise.noise(d * 9)
-        rs.append([bm.verts.new(d * (r + e * w) + Vector((0, 0, z * h))) for e, z in ((-1, 0), (-.35, .8), (0, 1), (.4, .75), (1, 0))])
-    for i in range(N):
-        for k in range(4): bm.faces.new((rs[i][k], rs[i][k + 1], rs[(i + 1) % N][k + 1], rs[(i + 1) % N][k]))
-    for k in range(120):
-        a, r = random.random() * 2 * pi, random.gauss(1, .12); bmesh.ops.create_cube(bm, size=random.uniform(.008, .02), matrix=Matrix.Translation((r * math.cos(a), r * math.sin(a), .006)) @ Matrix.Rotation(random.random() * 3, 4, "Z"))
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces); obj("sal", bm, "sal")
     export("cenario")
 
 # ---------------------------------------------------------------- espectro

@@ -203,38 +203,30 @@ func _desenha() -> void:
 	var s := _hud.size; var eu := jogo.minha(); if eu == null: return
 	var dentro := eu.fugitivo() and jogo.escondido >= 0
 	if dentro: _fresta(s)
-	else: _meio(s.y * .64, _acao_perto(eu))
+	elif not Input.is_action_pressed("mapa"): _meio(s.y * .64, _acao_perto(eu))
 	var n := jogo.fase.comida.size(); var x := 48.0; var y := s.y - 52
 	_texto(Vector2(x, y), "%d" % mini(n, jogo.meta), 46, BRASA, true); _texto(Vector2(x + 14 + _forte.get_string_size(str(mini(n, jogo.meta)), HORIZONTAL_ALIGNMENT_LEFT, -1, 46).x, y), "de %d brasas" % jogo.meta if not jogo.aberto_portao else "Portão norte aberto", 20, OSSO)
 	_barra(Vector2(x, y + 14), 260, float(n) / jogo.meta, BRASA)
 	for i in Jogo.VIDAS: _hud.draw_circle(Vector2(x + 8 + i * 26, y - 58), 8, OSSO if i < jogo.vidas else Color(OSSO, .18))
 	if eu.fugitivo():
-		for k in 2:
-			var tem: int = jogo.bolsa[k]; _texto(Vector2(s.x - 300, y - 34 + k * 34), ["Q  isca", "R  sal"][k], 20, OSSO if tem else CINZA)
-			for j in Jogo.MAX_ITEM: _hud.draw_circle(Vector2(s.x - 190 + j * 20, y - 41 + k * 34), 6, OSSO if j < tem else Color(OSSO, .18))
 		if dentro:
 			_meio(s.y - 84, "Ar            E  sair", 20, BRASA if jogo.ar < 4 else OSSO); _barra(Vector2(s.x / 2 - 110, s.y - 60), 220, jogo.ar / Jogo.AR, BRASA if jogo.ar < 4 else OSSO)
 		elif eu.folego < .99: _barra(Vector2(s.x / 2 - 110, s.y - 60), 220, eu.folego, CINZA if eu.cansado else OSSO)
 	else:
 		_texto(Vector2(s.x - 300, y - 34), "Shift  investida" + ("" if eu.recarga <= 0 else "  %d s" % ceili(eu.recarga)), 20, OSSO if eu.recarga <= 0 else CINZA)
 		_texto(Vector2(s.x - 300, y), "F  farejar" + ("" if eu.recarga_faro <= 0 else "  %d s" % ceili(eu.recarga_faro)), 20, OSSO if eu.recarga_faro <= 0 else CINZA)
-		if eu.preso > 0: _meio(s.y * .6, "Vazio" if eu.motivo == "busca" else ("Preso no sal: %d" if eu.motivo == "sal" else "Liberto em %d") % ceili(eu.preso), 26)
-		var onde: Variant = jogo.rastro(eu) if eu.faro > 0 else null
-		if eu.faro > 0 and onde == null: _meio(s.y * .4, "Sem rastro", 24, CINZA)
+		if eu.preso > 0: _meio(s.y * .6, "Vazio" if eu.motivo == "busca" else "Liberto em %d" % ceili(eu.preso), 26)
+		if eu.faro > 0 and jogo.escondido >= 0: _meio(s.y * .4, "Sem rastro", 24, CINZA)
 		elif eu.faro > 0:
-			var a: Vector3 = onde + Vector3(0, 1.2, 0); var q := jogo.camera.unproject_position(a) if not jogo.camera.is_position_behind(a) else Vector2(s.x / 2, s.y - 130)
+			var a := jogo.pecas[0].global_position + Vector3(0, 1.2, 0); var q := jogo.camera.unproject_position(a) if not jogo.camera.is_position_behind(a) else Vector2(s.x / 2, s.y - 130)
 			q = q.clamp(Vector2(60, 60), s - Vector2(120, 120)); _hud.draw_arc(q, 20, 0, TAU, 32, Color(BRASA, clampf(eu.faro, 0, 1)), 3); _texto(q + Vector2(30, 8), "%d m" % roundi(a.distance_to(eu.global_position)), 20, OSSO)
 	if jogo.medo > 0: _barra(Vector2(s.x / 2 - 160, 120), 320, jogo.medo / Jogo.DURACAO_MEDO, Color(.3, .6, 1))
 	if jogo.tempo < 18 and not Input.is_action_pressed("mapa"):
-		_texto(Vector2(x, 60), "WASD anda    Shift corre    F lanterna    E esconde    Q isca    R sal    Tab mapa    Esc pausa" if eu.fugitivo() else "WASD anda    Shift investida    F fareja    E revista armário    Tab mapa    Esc pausa", 18, OSSO)
+		_texto(Vector2(x, 60), "WASD anda    Shift corre    F lanterna    E esconde    Tab mapa    Esc pausa" if eu.fugitivo() else "WASD anda    Shift investida    F fareja    E revista armário    Tab mapa    Esc pausa", 18, OSSO)
 		if eu.fugitivo(): _texto(Vector2(x, 88), "Com a lanterna apagada eles perdem seu rastro. As candeias acesas (pontos amarelos no mapa) deixam você caçá-los.", 18, CINZA)
-		if eu.fugitivo(): _texto(Vector2(x, 114), "Armário: some por %d s, se ninguém vir você entrar. Isca: imita seus passos. Sal: prende quem pisar." % Jogo.AR, 18, CINZA)
-		else: _texto(Vector2(x, 88), "Ele pode estar em um armário (azul no mapa). Passos podem ser uma isca. O círculo de sal prende você.", 18, CINZA)
+		if eu.fugitivo(): _texto(Vector2(x, 114), "Armário (azul no mapa): você some por %d s, se ninguém vir você entrar." % Jogo.AR, 18, CINZA)
+		else: _texto(Vector2(x, 88), "Ele pode estar em um armário (azul no mapa).", 18, CINZA)
 	if Input.is_action_pressed("mapa"): _mapa(s, eu)
-
-func _legenda(p: Vector2) -> void:
-	for l in [["candeia", Color(1, .75, .3)], ["armário", Color(.42, .62, .85)], ["isca", Color(.55, 1, .75)], ["sal", Color(.95, .95, .92)]]:
-		_hud.draw_circle(p + Vector2(8, -6), 6, l[1]); _texto(p + Vector2(22, 0), l[0], 18, CINZA); p.x += 130
 
 func _mapa(s: Vector2, eu: Peca) -> void:
 	var u := s.y * .74 / Labirinto.H; var o := (s - Vector2(Labirinto.W, Labirinto.H) * u) / 2
@@ -247,11 +239,6 @@ func _mapa(s: Vector2, eu: Peca) -> void:
 	for a in jogo.fase.armarios:         # armarios: encostados na parede em que estao
 		var c := o + (Vector2(a.cel) + Vector2(.5, .5) + Vector2(a.dir) * .33) * u; var t := (Vector2(.24, .62) if a.dir.x else Vector2(.62, .24)) * u
 		_hud.draw_rect(Rect2(c - t / 2, t), Color(.42, .62, .85, 1.0 if a.resta <= 0 else .35))
-	if eu.fugitivo():                    # so ele sabe onde estao os itens e o sal
-		for t in jogo.fase.itens:
-			if t.no.visible: _hud.draw_circle(o + (Vector2(t.cel) + Vector2(.5, .5)) * u, 6, Color(.55, 1, .75) if t.tipo == 0 else Color(.95, .95, .92))
-		for c: Vector2i in jogo.fase.sais: _hud.draw_arc(o + (Vector2(c) + Vector2(.5, .5)) * u, u * .33, 0, TAU, 24, Color(.95, .95, .92), 2)
-		_legenda(o + Vector2(0, Labirinto.H * u + 46))
 	_hud.draw_rect(Rect2(o + Vector2(Labirinto.SAIDA) * u, Vector2(u, u)), Color(.45, .65, 1, 1.0 if jogo.aberto_portao else .35))
 	var p := o + (Vector2(eu.global_position.x, eu.global_position.z) / Labirinto.TAM + Vector2(.5, .5)) * u; var d := Vector2(-sin(eu.yaw), -cos(eu.yaw)); var l := d.orthogonal()
 	_hud.draw_colored_polygon(PackedVector2Array([p + d * 14, p - d * 9 + l * 9, p - d * 9 - l * 9]), Color.WHITE)
