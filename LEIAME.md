@@ -54,6 +54,7 @@ Todo envio para a `main` roda `.github/workflows/publica.yml`: testa, empacota e
 
 - `lancador/`: o programa que atualiza e abre o jogo. É um projeto à parte e não se atualiza sozinho.
 - `pacote/`: os atalhos que vão no pacote.
+- O jogo publicado vem em dois arquivos: `fome.pck`, com o código, e `dados.pck`, com o que está em `assets/`. Cada jogador baixa só o que mudou.
 - `scripts/`: o jogo. Velocidades em `peca.gd`, regras em `jogo.gd`, mapa em `labirinto.gd`.
 - `servidor/`: instalador do servidor dedicado.
 - `tools/`: scripts do Blender que geram modelos, texturas e sons, e `empacota.sh`, que monta os pacotes.

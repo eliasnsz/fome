@@ -31,13 +31,19 @@ jobs:
           persist-credentials: false
       - name: Godot
         run: |
-          curl -fsSL --retry 3 -o /tmp/godot.zip "https://github.com/godotengine/godot/releases/download/4.8-stable/$GODOT.zip"
-          echo "$SOMA  /tmp/godot.zip" | sha512sum -c -
-          unzip -q /tmp/godot.zip -d /tmp
+          curl -fsSL --retry 3 -o "/tmp/$GODOT.zip" "https://github.com/godotengine/godot/releases/download/4.8-stable/$GODOT.zip"
+          echo "$SOMA  /tmp/$GODOT.zip" | sha512sum -c -
+          unzip -q "/tmp/$GODOT.zip" -d /tmp
       - name: Testes
         run: bash tests/roda.sh "/tmp/$GODOT" /tmp/registros
       - name: Pacotes
-        run: bash tools/empacota.sh "/tmp/$GODOT" "$GITHUB_RUN_NUMBER" /tmp/saida
+        env:
+          ANTERIOR: /tmp/anterior
+          ZIPS: /tmp
+        run: |
+          mkdir /tmp/anterior; cd /tmp/anterior; B=https://github.com/$GITHUB_REPOSITORY/releases/latest/download
+          curl -fsSLO "$B/versao.json" && curl -fsSLO "$B/dados.pck" || echo "Sem publicação anterior."
+          cd "$GITHUB_WORKSPACE"; bash tools/empacota.sh "/tmp/$GODOT" "$GITHUB_RUN_NUMBER" /tmp/saida
       - name: Publicação
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,7 +71,7 @@ jobs:
           curl -fsSL --retry 5 -o fome.zip "$B/FOME-windows.zip"; unzip -q fome.zip; cd FOME; ls -la
           echo estragado > fome.pck
           ./godot.exe --headless --main-pack lancador.pck -- --so-atualiza
-          curl -fsSL "$B/versao.json" | grep "$(sha256sum fome.pck | cut -c1-64)"
+          curl -fsSL "$B/versao.json" | grep "$(sha256sum fome.pck | cut -c1-64)" | grep "$(sha256sum dados.pck | cut -c1-64)"
 
   confere-servidor:               # instala o servidor dedicado em um Linux limpo
     needs: publica

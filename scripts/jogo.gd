@@ -50,6 +50,15 @@ var _fim_bom := false
 var _fim_motivo := ""
 var _rodada := 0                       ## invalida temporizadores de rodadas antigas
 
+func _init() -> void:                  ## publicado, o jogo vem em dois arquivos: codigo (fome.pck) e modelos, texturas e sons (dados.pck), que quase nunca muda
+	if ResourceLoader.exists("res://assets/models/cenario.glb"): return
+	var onde := [OS.get_executable_path().get_base_dir(), "."]
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--dados="): onde.push_front(a.trim_prefix("--dados="))
+	for d: String in onde:
+		if FileAccess.file_exists(d.path_join("dados.pck")) and ProjectSettings.load_resource_pack(d.path_join("dados.pck"), false): return
+	OS.alert("Falta o arquivo dados.pck. Abra o jogo pelo JOGAR.", "FOME"); OS.crash("sem dados.pck") if DisplayServer.get_name() == "headless" else OS.kill(OS.get_process_id())
+
 func _ready() -> void:
 	Som.prepara(); _teclas(); _mundo()
 	ui = Interface.new(); ui.jogo = self; add_child(ui)
