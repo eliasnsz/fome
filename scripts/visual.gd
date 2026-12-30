@@ -2,7 +2,7 @@ class_name Visual
 extends RefCounted
 ## Materiais e modelos compartilhados. Os GLB so trazem o nome do material; a aparencia vem daqui.
 
-const CORES: Array[Color] = [Color(1, .10, .04), Color(.75, .12, 1), Color(.05, .85, 1), Color(1, .55, .05)]
+const CORES: Array[Color] = [Color(1, .10, .04), Color(.75, .12, 1), Color(.05, .85, 1), Color(1, .55, .05), Color(.2, 1, .15), Color(.8, .85, 1)]
 static var _mats := {}
 
 static func mat(nome: String) -> Material:

@@ -1,6 +1,6 @@
 class_name Peca
 extends CharacterBody3D
-## Um personagem em jogo. indice 0 = fugitivo, 1 a 4 = espectros.
+## Um personagem em jogo. indice 0 = fugitivo, 1 em diante = espectros.
 ## Quem controla: o proprio jogador (local), a rede (remoto) ou o servidor (robo, dono 0).
 
 const ANDA := 3.6
@@ -170,7 +170,7 @@ func _caca(veio: Vector2i) -> Vector2i:
 
 func _alvo_espectro() -> Vector2i:
 	const CANTOS: Array[Vector2i] = [Vector2i(17, 1), Vector2i(1, 1), Vector2i(17, 17), Vector2i(1, 17)]
-	if fmod(jogo.tempo, 26.0) < 6.0: return CANTOS[idx - 1]         # respiro: cada um vai para o seu canto
+	if fmod(jogo.tempo, 26.0) < 6.0: return CANTOS[(idx - 1) % 4]         # respiro: cada um vai para o seu canto
 	var p := jogo.pista
 	if jogo.pista_idade > 3.0:                                        # perdeu o rastro: ronda perto do ultimo ponto
 		if cel == alvo or alvo == Vector2i.ZERO or randf() < .08: alvo = jogo.lab.mais_perto(p + Vector2i(randi_range(-5, 5), randi_range(-5, 5)))
@@ -180,6 +180,7 @@ func _alvo_espectro() -> Vector2i:
 		2: var f := Basis(Vector3.UP, jogo.pecas[0].yaw) * Vector3.FORWARD; return p + Vector2i(roundi(f.x * 4), roundi(f.z * 4))   # corta caminho
 		3: return p * 2 - jogo.pecas[1].cel                          # cerca pelo lado oposto ao do primeiro
 		4: return p if jogo.lab.distancias(p).get(cel, 99) > 5 else CANTOS[3]   # medroso
+		5: var t := Basis(Vector3.UP, jogo.pecas[0].yaw) * Vector3.BACK; return p + Vector2i(roundi(t.x * 4), roundi(t.z * 4))   # fecha a retaguarda
 	return p                                                          # persegue direto
 
 func _foge(veio: Vector2i) -> Vector2i:             ## fugitivo automatico
@@ -188,13 +189,17 @@ func _foge(veio: Vector2i) -> Vector2i:             ## fugitivo automatico
 	else:
 		for i in jogo.fase.brasas.size():
 			if not jogo.fase.comida.has(i) and d0.get(jogo.fase.brasas[i], 9999) < m: m = d0[jogo.fase.brasas[i]]; meta = jogo.fase.brasas[i]
-	var dm := l.distancias(meta); var perigo := {}
-	for k in range(1, 5):
+	var perigo := {}
+	for k in range(1, jogo.pecas.size()):
 		var e := jogo.pecas[k]
 		if e.preso <= 0 and jogo.medo < 1:
 			var de := l.distancias(l.mais_perto(e.cel))
 			for c: Vector2i in de: perigo[c] = maxf(perigo.get(c, 0.0), 60.0 / (1 + de[c]) if de[c] < 7 else 0.0)
-	var melhor := cel; var nota := 1e9; correndo = false
+	if perigo.get(cel, 0.0) > 0 and jogo.medo <= 0:                   # cercado: vale mais correr para uma candeia
+		m = 9
+		for i in jogo.fase.poderes.size():
+			if jogo.fase.no_poder[i].visible and d0.get(jogo.fase.poderes[i], 99) < m: m = d0[jogo.fase.poderes[i]]; meta = jogo.fase.poderes[i]
+	var dm := l.distancias(meta); var melhor := cel; var nota := 1e9; correndo = false
 	for c in l.vizinhos(cel):
 		var n: float = dm.get(c, 99) + perigo.get(c, 0.0) * 2 + (1.5 if c == veio else 0.0)
 		if n < nota: nota = n; melhor = c

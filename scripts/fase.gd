@@ -15,7 +15,12 @@ var _mm_brasa: MultiMesh
 var _lampadas: Array[Dictionary] = []
 var _t := 0.0
 
-func _init(l: Labirinto) -> void: lab = l
+func _init(l: Labirinto, espectros := 4) -> void: lab = l; poderes = candeias(espectros)
+
+## 8 candeias para 4 espectros e mais 2 por espectro extra. Todas em celulas que existem em qualquer mapa.
+static func candeias(espectros: int) -> Array[Vector2i]:
+	const LUGARES: Array[Vector2i] = [Vector2i(1, 3), Vector2i(17, 3), Vector2i(1, 15), Vector2i(17, 15), Vector2i(5, 5), Vector2i(13, 5), Vector2i(5, 13), Vector2i(13, 13), Vector2i(3, 9), Vector2i(15, 9), Vector2i(7, 1), Vector2i(11, 1)]
+	return LUGARES.slice(0, clampi(espectros * 2, 8, LUGARES.size()))
 
 func _ready() -> void:
 	var cena := (load("res://assets/models/cenario.glb") as PackedScene).instantiate()
@@ -87,8 +92,7 @@ func _paredes() -> void:
 		var b := MeshInstance3D.new(); var bm := BoxMesh.new(); bm.size = Vector3(.5, 3, 3); bm.material = Visual.mat("vazio"); b.mesh = bm; b.position = Vector3(x, 1.5, Labirinto.TUNEL_Y * 3); add_child(b)
 
 func _comida() -> void:
-	for p in [Vector2i(1, 3), Vector2i(17, 3), Vector2i(1, 15), Vector2i(17, 15)]:
-		poderes.append(p)
+	for p in poderes:
 		var n := Node3D.new(); n.position = Labirinto.mundo(p) + Vector3(0, .75, 0)
 		for k in ["candeia", "chama"]:
 			var m := MeshInstance3D.new(); m.mesh = _pecas[k]

@@ -21,7 +21,7 @@ func mapas() -> void:
 		var l := Labirinto.new(s); var d := l.distancias(Labirinto.NASCE); var becos := 0
 		confere(d.size() == l.aberto.size(), "mapa %d tem area isolada" % s)
 		confere(l.aberto.has(Vector2i(9, 1)), "mapa %d sem acesso ao portao" % s)
-		for p in [Vector2i(1, 3), Vector2i(17, 3), Vector2i(1, 15), Vector2i(17, 15)]: confere(d.has(p), "mapa %d sem candeia %s" % [s, p])
+		for p in Fase.candeias(6): confere(d.has(p) and not l.na_cripta(p), "mapa %d sem candeia %s" % [s, p])
 		for c: Vector2i in l.aberto:
 			if l.vizinhos(c).size() < 2: becos += 1
 			confere(l.aberto.has(Vector2i(18 - c.x, c.y)), "mapa %d assimetrico" % s)
@@ -92,3 +92,57 @@ func fotos() -> void:
 	jogo.rodando = true; jogo._termina(false, "O fugitivo escapou pelo portão."); await espera(.4); await foto("a_fim"); jogo.ui._ajustes(jogo.ui.menu); await espera(.3); await foto("b_ajustes")
 	jogo.sai(); await espera(.3); jogo.cria_sala(); jogo.jogadores[7] = "Bia"; jogo.placar[7] = 35; jogo.ui.sala(); await espera(.3); await foto("c_sala"); jogo.sai(); await espera(.3); jogo.solo(false); await espera(.5)
 	var t := Time.get_ticks_usec(); var q0 := Engine.get_frames_drawn(); await espera(3); print("FPS sem trava: %.0f" % ((Engine.get_frames_drawn() - q0) / ((Time.get_ticks_usec() - t) / 1e6)), "  resolucao ", get_viewport().get_visible_rect().size)
+
+func equilibrio() -> void:             ## <semente> <espectros> <pressao 0|1>: taxa de fuga. 1 = os espectros sempre sabem onde ele esta; 2 = tambem investem e saem juntos da cripta, como gente
+	Engine.time_scale = 36; Engine.physics_ticks_per_second = 540; Engine.max_physics_steps_per_frame = 64; seed(int(a[1])); var ini := Time.get_ticks_msec(); var fugas := 0; var n := 0; var soma := 0.0; var luzes := 0
+	var donos := []; donos.resize(int(a[2]) + 1); donos.fill(0)
+	while Time.get_ticks_msec() - ini < 38000:
+		jogo.multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new(); jogo.fila.clear(); jogo.em_partida = true; jogo.comeca(int(a[1]) * 100 + n, donos); var t := 0.0
+		while jogo.em_partida and t < 600:
+			await get_tree().physics_frame
+			if a[3] == "2": _como_gente(t)
+			t += .8 / 12
+			if a[3] != "0": jogo.pista = jogo.lab.mais_perto(jogo.pecas[0].cel); jogo.pista_idade = 0; jogo.tempo = 10
+			if Time.get_ticks_msec() - ini > 45000: break
+		if jogo.em_partida: break
+		n += 1; fugas += int(jogo.vidas > 0); soma += t; luzes += jogo.fase.no_poder.filter(func(x: Node3D) -> bool: return not x.visible).size()
+	print("EQ %d %d %d %.0f %d" % [fugas, n, int(a[2]), soma, luzes])
+
+func _como_gente(t: float) -> void:
+	for p: Peca in jogo.pecas.slice(1):
+		if p.preso > 6: p.preso = 4
+		if fmod(t, 7.0) < .07 and jogo.rodando and p.preso <= 0 and jogo.medo <= 0: p.investida = .8
+
+func cheia() -> void:                  ## anfitriao de uma sala com 7 pessoas (rode junto com 7 "convidado": um tem que sobrar)
+	jogo.ui._apelido = "Ana"; jogo.cria_sala(); var t := 0.0
+	while jogo.jogadores.size() < 7 and t < 20: await espera(.2); t += .2
+	await espera(2); confere(jogo.jogadores.size() == 7, "sala com %d pessoas" % jogo.jogadores.size())
+	for rodada in 2:
+		jogo.inicia(); var sai_de := jogo.pecas.map(func(p: Peca) -> Vector3: return p.global_position); await espera(6.5); _sala_cheia()
+		for i in range(1, 7): confere(jogo.pecas[i].dono == 1 or jogo.pecas[i].global_position.distance_to(sai_de[i]) > 1.5, "espectro %d parado no servidor" % i)
+		jogo.pecas[0].poe(jogo.fase.poderes[11]); await espera(.6); confere(rodada == 1 or jogo.medo > 0, "ultima candeia nao ativou")
+		jogo._termina(true, "fim de teste"); await espera(1.5)
+	await espera(1)
+func convidado() -> void:
+	jogo.ui._apelido = a[1]; await espera(1.5 + float(a[1]) * .15); jogo.entra_sala("127.0.0.1"); var t := 0.0; var papeis := []
+	while not jogo.rodando and t < 14: await espera(.1); t += .1
+	if not jogo.rodando: print("SOBROU"); return
+	for rodada in 2:
+		while not jogo.rodando and t < 25: await espera(.1); t += .1
+		_sala_cheia(); papeis.append(jogo.minha().idx); await espera(4.3); Input.action_press("frente"); Input.action_press("correr"); await espera(1.6); Input.action_release("frente"); Input.action_release("correr")
+		while jogo.rodando and t < 60: await espera(.1); t += .1
+	confere(papeis[0] != papeis[1], "papel nao mudou: %s" % [papeis])
+func _sala_cheia() -> void:
+	confere(jogo.pecas.size() == 7, "%d pecas" % jogo.pecas.size()); confere(jogo.fase.no_poder.size() == 12, "%d candeias" % jogo.fase.no_poder.size()); var donos := {}
+	for p in jogo.pecas: donos[p.dono] = true
+	confere(donos.size() == 7 and not donos.has(0), "donos repetidos: %s" % donos)
+func fotos7() -> void:                 ## sala cheia: lista, candeias, mapa e as cores dos espectros
+	await espera(1); jogo.jogadores = {1: "Ana", 2: "Bia", 3: "Caio", 4: "Duda", 5: "Edu", 6: "Fabi", 7: "Gil"}; jogo.ui.sala(); await espera(.4); await foto("1_sala7")
+	jogo._limpa(); jogo.em_partida = true; jogo.comeca(4, [1, 0, 0, 0, 0, 0, 0]); var p := jogo.minha(); await espera(.4)
+	Input.action_press("mapa"); await espera(.3); await foto("2_mapa12"); Input.action_release("mapa")
+	for e in jogo.pecas.slice(1): e.preso = 99
+	for i in 2:                         # grupos de 3 na maior reta a frente do fugitivo
+		jogo.rodando = false; p.poe(Vector2i(9, 9), 0); p.global_position = Vector3(27, 0, 30.5)
+		for k in 6: jogo.pecas[k + 1].global_position = Vector3(25.3 + (k % 3) * 1.7, 0, 26.0) if k / 3 == i else Vector3(0, 0, -50); jogo.pecas[k + 1].yaw = PI; jogo.pecas[k + 1].rotation.y = PI
+		await espera(.5); await foto("3_cores%d" % i)
+	var c := Fase.candeias(6)[4]; var v := jogo.lab.vizinhos(c)[0]; p.poe(v, atan2(-(c - v).x, -(c - v).y)); await espera(.5); await foto("4_candeia"); jogo.rodando = true

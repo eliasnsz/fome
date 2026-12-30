@@ -114,7 +114,7 @@ func sala(esperando := false) -> void:
 	if host: v.add_child(_rotulo("Endereço para os amigos:  " + _enderecos(), 21, BRASA))
 	_vao(v, 10)
 	for id in jogo.jogadores: v.add_child(_rotulo("%s%s     %d pts" % [jogo.jogadores[id], "  (anfitrião)" if id == 1 else "", jogo.placar.get(id, 0)], 25))
-	_vao(v, 10); v.add_child(_rotulo("%d de %d jogadores. Os lugares vazios viram espectros automáticos, e a cada rodada outra pessoa foge." % [jogo.jogadores.size(), Jogo.MAX_JOGADORES], 18, CINZA)); _vao(v, 10)
+	_vao(v, 10); v.add_child(_rotulo("%d de %d jogadores. Com menos de %d, espectros automáticos completam a rodada. A cada rodada outra pessoa foge." % [jogo.jogadores.size(), Jogo.MAX_JOGADORES, Jogo.MIN_PECAS], 18, CINZA)); _vao(v, 10)
 	if host: _botao(v, "Começar rodada", jogo.inicia, true)
 	else: v.add_child(_rotulo("Há uma rodada em andamento. Você entra na próxima." if esperando else "Esperando o anfitrião começar…", 21))
 	_botao(v, "Sair da sala", func() -> void: jogo.sai())
@@ -199,7 +199,7 @@ func _desenha() -> void:
 	if jogo.medo > 0: _barra(Vector2(s.x / 2 - 160, 120), 320, jogo.medo / Jogo.DURACAO_MEDO, Color(.3, .6, 1))
 	if jogo.tempo < 14 and not Input.is_action_pressed("mapa"):
 		_texto(Vector2(x, 60), "WASD anda    Shift corre    F lanterna    Tab mapa    Esc pausa" if eu.fugitivo() else "WASD anda    Shift investida    F fareja    Tab mapa    Esc pausa", 18, OSSO)
-		if eu.fugitivo(): _texto(Vector2(x, 88), "Com a lanterna apagada eles perdem seu rastro.", 18, CINZA)
+		if eu.fugitivo(): _texto(Vector2(x, 88), "Com a lanterna apagada eles perdem seu rastro. As candeias acesas (pontos amarelos no mapa) deixam você caçá-los.", 18, CINZA)
 	if Input.is_action_pressed("mapa"): _mapa(s, eu)
 
 func _mapa(s: Vector2, eu: Peca) -> void:
@@ -208,7 +208,7 @@ func _mapa(s: Vector2, eu: Peca) -> void:
 	for c: Vector2i in jogo.lab.aberto: _hud.draw_rect(Rect2(o + Vector2(c) * u, Vector2(u, u)), Color(.24, .07, .05) if jogo.lab.na_cripta(c) else Color(.20, .19, .17))
 	for i in jogo.fase.brasas.size():
 		if not jogo.fase.comida.has(i): _hud.draw_circle(o + (Vector2(jogo.fase.brasas[i]) + Vector2(.5, .5)) * u, 3, BRASA)
-	for i in 4:
+	for i in jogo.fase.no_poder.size():
 		if jogo.fase.no_poder[i].visible: _hud.draw_circle(o + (Vector2(jogo.fase.poderes[i]) + Vector2(.5, .5)) * u, 8, Color(1, .75, .3))
 	_hud.draw_rect(Rect2(o + Vector2(Labirinto.SAIDA) * u, Vector2(u, u)), Color(.45, .65, 1, 1.0 if jogo.aberto_portao else .35))
 	var p := o + (Vector2(eu.global_position.x, eu.global_position.z) / Labirinto.TAM + Vector2(.5, .5)) * u; var d := Vector2(-sin(eu.yaw), -cos(eu.yaw)); var l := d.orthogonal()

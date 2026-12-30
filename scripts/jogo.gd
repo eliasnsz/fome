@@ -3,7 +3,8 @@ extends Node3D
 ## Sala, regras e rede. O servidor (quem criou a sala) decide tudo que importa: brasas, capturas, vitoria.
 
 const PORTA := 24565
-const MAX_JOGADORES := 5
+const MAX_JOGADORES := 7                ## 1 fugitivo e ate 6 espectros
+const MIN_PECAS := 5                    ## com menos gente, robos completam ate aqui
 const VIDAS := 3
 const PARTE_BRASAS := .6               ## fracao das brasas que abre o portao
 const DURACAO_MEDO := 8.0
@@ -128,10 +129,10 @@ func vira_robo(i: int) -> void:
 
 func inicia() -> void:                 ## so o servidor
 	if not multiplayer.is_server(): return
-	var donos := [0, 0, 0, 0, 0]
+	var donos := []; donos.resize(clampi(fila.size(), MIN_PECAS, MAX_JOGADORES)); donos.fill(0)
 	if fila.is_empty(): donos[1 if _solo_espectro else 0] = 1
 	else:
-		for i in mini(fila.size(), 5): donos[i] = fila[i]
+		for i in mini(fila.size(), donos.size()): donos[i] = fila[i]
 		fila.append(fila.pop_front())  # na proxima rodada outro foge
 	em_partida = true
 	comeca.rpc(randi(), donos)
@@ -148,9 +149,9 @@ func _limpa() -> void:
 @rpc("authority", "call_local", "reliable")
 func comeca(semente: int, donos: Array) -> void:
 	_limpa(); em_partida = true
-	lab = Labirinto.new(semente); fase = _nova_fase(lab)
+	lab = Labirinto.new(semente); fase = _nova_fase(lab, donos.size() - 1)
 	vidas = VIDAS; tempo = 0; aberto_portao = false; meta = int(fase.brasas.size() * PARTE_BRASAS)
-	for i in 5:
+	for i in donos.size():
 		var p := Peca.new(); p.jogo = self; p.idx = i; p.dono = donos[i]; p.name = "peca%d" % i; add_child(p); pecas.append(p)
 	_posiciona()
 	var eu := minha(); var foge := eu != null and eu.fugitivo(); var caca := eu != null and not foge
@@ -160,8 +161,8 @@ func comeca(semente: int, donos: Array) -> void:
 	if DisplayServer.get_name() != "headless": Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	ui.partida(); rodando = true
 
-func _nova_fase(l: Labirinto) -> Fase:
-	var f := Fase.new(l); f.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF; add_child(f); return f
+func _nova_fase(l: Labirinto, espectros := 4) -> Fase:
+	var f := Fase.new(l, espectros); f.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF; add_child(f); return f
 
 func minha() -> Peca:
 	for p in pecas:
@@ -176,10 +177,10 @@ func _posiciona() -> void:
 	for d in 4:                          # olha para um corredor aberto
 		if lab.aberto.has(Labirinto.NASCE + Labirinto.DIRS[d]): livre = -d * PI / 2; break
 	pecas[0].poe(Labirinto.NASCE, livre)
-	const V: Array[Vector2i] = [Vector2i(9, 8), Vector2i(8, 9), Vector2i(10, 9), Vector2i(9, 10)]
-	for i in range(1, 5):
-		pecas[i].poe(V[i - 1], [0.0, PI / 2, -PI / 2, PI][i - 1])
-		pecas[i].preso = 4.0 if pecas[i].dono else [3.0, 9.0, 17.0, 27.0][i - 1]
+	const V: Array[Vector2i] = [Vector2i(9, 8), Vector2i(8, 9), Vector2i(10, 9), Vector2i(9, 10), Vector2i(8, 8), Vector2i(10, 8)]
+	for i in range(1, pecas.size()):
+		pecas[i].poe(V[i - 1], [0.0, PI / 2, -PI / 2, PI, -PI / 2, PI / 2][i - 1])
+		pecas[i].preso = 4.0 if pecas[i].dono else [3.0, 9.0, 17.0, 27.0, 37.0, 47.0][i - 1]
 	pista = Labirinto.NASCE; pista_idade = 9.0
 
 func envia(p: Peca) -> void: _mv.rpc(p.idx, p.global_position, p.yaw, p.pitch, p.bits())
@@ -196,17 +197,17 @@ func _physics_process(dt: float) -> void:
 	if not multiplayer.is_server(): return
 	var f := pecas[0]; var pos := f.global_position; var c := Labirinto.celula(pos)
 	var perto := 99.0
-	for i in range(1, 5): perto = minf(perto, pecas[i].global_position.distance_to(pos))
+	for i in range(1, pecas.size()): perto = minf(perto, pecas[i].global_position.distance_to(pos))
 	pista_idade += dt
 	if f.lanterna or perto < 9 or (f.correndo and perto < 18): pista = lab.mais_perto(c); pista_idade = 0
 	for i in fase.brasas.size():
 		if not fase.comida.has(i) and absf(fase.brasas[i].x * 3 - pos.x) < 1.0 and absf(fase.brasas[i].y * 3 - pos.z) < 1.0:
 			come.rpc(i)
 			if not aberto_portao and fase.comida.size() >= meta: abre.rpc()
-	for i in 4:
+	for i in fase.no_poder.size():
 		if fase.no_poder[i].visible and Vector2(fase.no_poder[i].position.x - pos.x, fase.no_poder[i].position.z - pos.z).length() < 1.1: poder.rpc(i)
 	if aberto_portao and c == Labirinto.SAIDA: _termina(true, "O fugitivo escapou pelo portão."); return
-	for i in range(1, 5):
+	for i in range(1, pecas.size()):
 		var e := pecas[i]
 		if e.preso > 0 and lab.na_cripta(Labirinto.celula(e.global_position)): continue
 		if Vector2(e.global_position.x - pos.x, e.global_position.z - pos.z).length() > 1.15: continue
@@ -331,7 +332,7 @@ func _process(dt: float) -> void:
 		mao.rotation = b + Vector3(.05, .07, 0); mao.position = Vector3(.19 + sin(_balanco) * .008, -.20 + absf(cos(_balanco)) * .008, -.36); facho.rotation = b
 		facho.visible = eu.lanterna and _susto == null; facho.light_energy = 9.0 * (1.0 if fmod(tempo * 1.7, 13.0) > .35 or randf() > .5 else .35)
 		var p := 99.0
-		for i in range(1, 5): p = minf(p, eu.global_position.distance_to(pecas[i].global_position))
+		for i in range(1, pecas.size()): p = minf(p, eu.global_position.distance_to(pecas[i].global_position))
 		ui.perigo = clampf(1 - (p - 2) / 13, 0, 1) if medo <= 0 and rodando else 0.0
 		_batida -= dt
 		if ui.perigo > .05 and _batida <= 0: _batida = lerpf(1.15, .42, ui.perigo); Som.toca(self, "coracao", lerpf(-16, 3, ui.perigo)); ui.pulso = 1
