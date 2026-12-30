@@ -209,6 +209,7 @@ func _foge(veio: Vector2i) -> Vector2i:             ## fugitivo automatico
 
 # ------------------------------------------------------------------ aparencia
 func _process(dt: float) -> void:
+	if jogo.pecas.is_empty(): return      # partida desmontada neste quadro
 	var v := global_position.distance_to(_ant) / maxf(dt, .001); _ant = global_position
 	if v > 30: v = 0
 	_fase += dt * clampf(v, 0, 7) * 2.1

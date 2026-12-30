@@ -3,6 +3,7 @@ extends Node3D
 ## Sala, regras e rede. O servidor (quem criou a sala) decide tudo que importa: brasas, capturas, vitoria.
 
 const PORTA := 24565
+const VERSAO := 3                       ## mude quando a rede mudar: versoes diferentes nao entram na mesma sala
 const MAX_JOGADORES := 7                ## 1 fugitivo e ate 6 espectros
 const MIN_PECAS := 5                    ## com menos gente, robos completam ate aqui
 const VIDAS := 3
@@ -21,6 +22,8 @@ var pecas: Array[Peca] = []
 var jogadores := {}                    ## id -> nome
 var placar := {}                       ## id -> pontos
 var fila: Array = []                   ## ordem de quem sera o fugitivo
+var lider := 1                         ## quem comeca as rodadas: o anfitriao ou, no servidor dedicado, quem chegou primeiro
+var dedicado := false                  ## este processo so hospeda, nao joga
 var em_partida := false
 var rodando := false
 var medo := 0.0
@@ -36,17 +39,21 @@ var _tremor := 0.0
 var _cena_menu: Fase
 var _atraso := Vector2.ZERO
 var _susto: Node3D
+var _fim_bom := false
+var _fim_motivo := ""
 var _rodada := 0                       ## invalida temporizadores de rodadas antigas
 
 func _ready() -> void:
 	Som.prepara(); _teclas(); _mundo()
 	ui = Interface.new(); ui.jogo = self; add_child(ui)
 	multiplayer.peer_disconnected.connect(_saiu)
-	multiplayer.connected_to_server.connect(func() -> void: entra.rpc_id(1, ui.nome()))
+	multiplayer.peer_connected.connect(_chegou)
+	multiplayer.connected_to_server.connect(func() -> void: entra.rpc_id(1, ui.nome(), VERSAO))
 	multiplayer.connection_failed.connect(func() -> void: sai("Não consegui conectar. Confira o IP e se a sala está aberta."))
 	multiplayer.server_disconnected.connect(func() -> void: sai("O anfitrião encerrou a sala."))
 	var a := AudioStreamPlayer.new(); a.stream = Som.fluxo("ambiente", true); a.volume_db = -9; add_child(a); a.play()
 	_mostra_menu_3d()
+	if "--servidor" in OS.get_cmdline_user_args(): hospeda()
 
 func _teclas() -> void:
 	var t := {frente = [KEY_W, KEY_UP], tras = [KEY_S, KEY_DOWN], esquerda = [KEY_A, KEY_LEFT], direita = [KEY_D, KEY_RIGHT], correr = [KEY_SHIFT], habilidade = [KEY_F], mapa = [KEY_TAB, KEY_M]}
@@ -82,7 +89,7 @@ func qualidade(alta: bool) -> void:
 
 # ------------------------------------------------------------------ sala
 func _zera() -> void:
-	jogadores.clear(); placar.clear(); fila.clear()
+	jogadores.clear(); placar.clear(); fila.clear(); lider = 1
 func solo(como_espectro: bool) -> void:
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new(); _zera()
 	jogadores[1] = ui.nome(); placar[1] = 0; _solo_espectro = como_espectro; inicia()
@@ -94,33 +101,64 @@ func cria_sala() -> void:
 	multiplayer.multiplayer_peer = p; _zera(); _solo_espectro = false
 	jogadores[1] = ui.nome(); placar[1] = 0; fila = [1]; ui.sala()
 
-func entra_sala(ip: String) -> void:
+func hospeda() -> void:                ## godot --headless --path . -- --servidor
 	var p := ENetMultiplayerPeer.new()
-	if ip.strip_edges() == "" or p.create_client(ip.strip_edges(), PORTA) != OK: ui.aviso("Endereço inválido."); return
+	if p.create_server(PORTA, MAX_JOGADORES) != OK: printerr("Não consegui abrir a porta UDP %d. Já há outro servidor rodando?" % PORTA); get_tree().quit(1); return
+	multiplayer.multiplayer_peer = p; dedicado = true; _zera(); lider = 0; Engine.max_fps = 60; AudioServer.set_bus_mute(0, true)
+	print("Servidor do FOME aberto na porta UDP %d, versão %d." % [PORTA, VERSAO])
+
+func manda() -> bool: return lider == multiplayer.get_unique_id()
+func nova_rodada() -> void:            ## botao de quem manda na sala
+	if multiplayer.is_server(): inicia()
+	else: pede_rodada.rpc_id(1)
+
+@rpc("any_peer", "reliable")
+func pede_rodada() -> void:
+	if multiplayer.is_server() and multiplayer.get_remote_sender_id() == lider and not em_partida: inicia()
+
+func entra_sala(endereco: String) -> void:   ## IP ou nome, com :porta opcional
+	var p := ENetMultiplayerPeer.new(); var ip := endereco.strip_edges(); var porta := PORTA
+	if ip.count(":") == 1: porta = ip.get_slice(":", 1).to_int(); ip = ip.get_slice(":", 0)
+	if ip == "" or porta < 1 or porta > 65535 or p.create_client(ip, porta) != OK: ui.aviso("Endereço inválido."); return
 	multiplayer.multiplayer_peer = p; _zera(); ui.conectando()
 
 @rpc("any_peer", "reliable")
-func entra(nome: String) -> void:
+func entra(nome: String, versao := 0) -> void:
 	if not multiplayer.is_server(): return
 	var id := multiplayer.get_remote_sender_id()
 	if jogadores.has(id): return
+	if versao != VERSAO: recusa.rpc_id(id, "Sua versão do jogo é diferente da do servidor. Atualizem o FOME."); return
 	jogadores[id] = nome.strip_edges().substr(0, 16) if nome.strip_edges() else "Jogador"; placar[id] = 0; fila.append(id)
-	lista.rpc(jogadores, placar, em_partida)
+	if lider == 0: lider = id
+	if dedicado: print("Entrou: %s (%d na sala)" % [jogadores[id], jogadores.size()])
+	lista.rpc(jogadores, placar, em_partida, lider)
+
+@rpc("authority", "reliable")
+func recusa(motivo: String) -> void: sai(motivo)
 
 @rpc("authority", "call_local", "reliable")
-func lista(j: Dictionary, p: Dictionary, jogando: bool) -> void:
-	jogadores = j; placar = p
+func lista(j: Dictionary, p: Dictionary, jogando: bool, quem_manda: int) -> void:
+	var trocou := lider != quem_manda; jogadores = j; placar = p; lider = quem_manda
 	if pecas.is_empty(): ui.sala(jogando and not multiplayer.is_server())
+	elif trocou and not em_partida: ui.fim(_fim_bom, _fim_motivo)   # o lider saiu na tela de fim: o novo precisa do botao
+
+func _chegou(id: int) -> void:        ## quem conecta e nao se apresenta (outra versao, curioso) nao segura a vaga
+	if not multiplayer.is_server(): return
+	await get_tree().create_timer(8).timeout
+	if multiplayer.is_server() and not jogadores.has(id) and id in multiplayer.get_peers(): multiplayer.multiplayer_peer.disconnect_peer(id)
 
 func _saiu(id: int) -> void:
-	if not multiplayer.is_server(): return
+	if not multiplayer.is_server() or not jogadores.has(id): return
+	if dedicado: print("Saiu: %s (%d na sala)" % [jogadores[id], jogadores.size() - 1])
 	jogadores.erase(id); placar.erase(id); fila.erase(id)
+	if id == lider: lider = jogadores.keys()[0] if jogadores else 0
+	if dedicado and jogadores.is_empty(): em_partida = false; _limpa(); return   # sala vazia: volta ao inicio
 	if em_partida:
 		if pecas[0].dono == id: _termina(false, "O fugitivo saiu da partida.")
 		else:
 			for p in pecas:
 				if p.dono == id: vira_robo.rpc(p.idx)
-	lista.rpc(jogadores, placar, em_partida)
+	lista.rpc(jogadores, placar, em_partida, lider)
 
 @rpc("authority", "call_local", "reliable")
 func vira_robo(i: int) -> void:
@@ -128,7 +166,7 @@ func vira_robo(i: int) -> void:
 	var p := pecas[i]; p.dono = 0; p.poe(lab.mais_perto(Labirinto.celula(p.global_position)), p.yaw)
 
 func inicia() -> void:                 ## so o servidor
-	if not multiplayer.is_server(): return
+	if not multiplayer.is_server() or (dedicado and fila.is_empty()): return
 	var donos := []; donos.resize(clampi(fila.size(), MIN_PECAS, MAX_JOGADORES)); donos.fill(0)
 	if fila.is_empty(): donos[1 if _solo_espectro else 0] = 1
 	else:
@@ -226,7 +264,7 @@ func _depois_do_susto(r: int) -> void:
 
 func _termina(ganhou: bool, motivo: String) -> void:
 	if not em_partida: return
-	em_partida = false; _pontua(pecas[0].dono, fase.comida.size() / 5 + (25 if ganhou else 0)); fim.rpc(ganhou, motivo, placar); lista.rpc(jogadores, placar, false)
+	em_partida = false; _pontua(pecas[0].dono, fase.comida.size() / 5 + (25 if ganhou else 0)); fim.rpc(ganhou, motivo, placar); lista.rpc(jogadores, placar, false, lider)
 
 @rpc("authority", "call_local", "reliable")
 func come(i: int) -> void:
@@ -290,7 +328,7 @@ func fim(ganhou: bool, motivo: String, p: Dictionary) -> void:
 	rodando = false; em_partida = false; placar = p; _tira_susto(); mao.visible = false
 	var eu := minha(); var bom := eu == null or ganhou == eu.fugitivo()
 	Som.toca(self, "vitoria" if bom else "derrota", -4)
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE; ui.fim(bom, motivo)
+	_fim_bom = bom; _fim_motivo = motivo; Input.mouse_mode = Input.MOUSE_MODE_VISIBLE; ui.fim(bom, motivo)
 
 func sai(msg := "") -> void:
 	multiplayer.multiplayer_peer.close.call_deferred(); multiplayer.set_deferred("multiplayer_peer", OfflineMultiplayerPeer.new())

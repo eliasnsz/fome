@@ -20,6 +20,18 @@ Um foge e os outros caçam. Com menos de 5 pessoas, espectros automáticos compl
 
 Na mesma rede funciona direto (aceite o aviso do firewall do Windows). De casas diferentes, usem uma rede virtual como Radmin VPN ou Tailscale, ou abram a porta UDP 24565 no roteador de quem criou a sala.
 
+## Servidor dedicado
+
+Uma máquina Linux (Ubuntu, Debian ou Arch) pode ficar com a sala sempre aberta, sem ninguém jogando nela. Nela, rode:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/eliasnsz/fome/main/servidor/instala.sh | sudo bash
+```
+
+Libere também a porta UDP 24565 no firewall do provedor. Todos escolhem **Entrar em uma sala** e digitam o IP público da máquina. Quem entra primeiro é o líder e começa as rodadas; se sair, o próximo assume. Rode o mesmo comando para atualizar. Não há senha: quem souber o IP consegue entrar.
+
+Para abrir à mão, na pasta do projeto: `godot --headless --path . -- --servidor`
+
 ## No Linux
 
 Com a Godot 4.8, na pasta do projeto: `godot --headless --import` na primeira vez e a cada atualização, depois `godot --path .`
@@ -27,6 +39,7 @@ Com a Godot 4.8, na pasta do projeto: `godot --headless --import` na primeira ve
 ## Mexer no jogo
 
 - `scripts/`: o jogo. Velocidades em `peca.gd`, regras em `jogo.gd`, mapa em `labirinto.gd`.
+- `servidor/`: instalador do servidor dedicado.
 - `tools/`: scripts do Blender que geram modelos, texturas e sons.
 - `tests/`: testes automáticos (`godot --headless --path . res://tests/teste.tscn -- mapas`).
 

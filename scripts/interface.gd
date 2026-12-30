@@ -95,7 +95,7 @@ func _nada() -> void: pass
 func aviso(t: String) -> void: menu(t)
 
 func _entrar() -> void:
-	var v := _coluna(true); v.add_child(_rotulo("Entrar em uma sala", 48, OSSO, true)); v.add_child(_rotulo("Digite o endereço que aparece na tela de quem criou a sala.", 20, CINZA)); _vao(v, 14)
+	var v := _coluna(true); v.add_child(_rotulo("Entrar em uma sala", 48, OSSO, true)); v.add_child(_rotulo("Digite o endereço de quem criou a sala ou do servidor de vocês.", 20, CINZA)); _vao(v, 14)
 	var e := _campo(v, "Ex.: 192.168.0.12", _ip, func(t: String) -> void: _ip = t); e.grab_focus.call_deferred()
 	var ir := func() -> void: _salva(); jogo.entra_sala(_ip)
 	e.text_submitted.connect(func(_t: String) -> void: ir.call()); _botao(v, "Entrar", ir); _botao(v, "Voltar", menu)
@@ -113,10 +113,10 @@ func sala(esperando := false) -> void:
 	var v := _coluna(true); v.add_child(_rotulo("Sala", 60, OSSO, true)); var host := jogo.multiplayer.is_server()
 	if host: v.add_child(_rotulo("Endereço para os amigos:  " + _enderecos(), 21, BRASA))
 	_vao(v, 10)
-	for id in jogo.jogadores: v.add_child(_rotulo("%s%s     %d pts" % [jogo.jogadores[id], "  (anfitrião)" if id == 1 else "", jogo.placar.get(id, 0)], 25))
+	for id in jogo.jogadores: v.add_child(_rotulo("%s%s     %d pts" % [jogo.jogadores[id], "  (anfitrião)" if id == 1 else ("  (líder)" if id == jogo.lider else ""), jogo.placar.get(id, 0)], 25))
 	_vao(v, 10); v.add_child(_rotulo("%d de %d jogadores. Com menos de %d, espectros automáticos completam a rodada. A cada rodada outra pessoa foge." % [jogo.jogadores.size(), Jogo.MAX_JOGADORES, Jogo.MIN_PECAS], 18, CINZA)); _vao(v, 10)
-	if host: _botao(v, "Começar rodada", jogo.inicia, true)
-	else: v.add_child(_rotulo("Há uma rodada em andamento. Você entra na próxima." if esperando else "Esperando o anfitrião começar…", 21))
+	if jogo.manda() and not esperando: _botao(v, "Começar rodada", jogo.nova_rodada, true)
+	else: v.add_child(_rotulo("Há uma rodada em andamento. Você entra na próxima." if esperando else "Esperando %s começar…" % jogo.jogadores.get(jogo.lider, "o líder"), 21))
 	_botao(v, "Sair da sala", func() -> void: jogo.sai())
 
 func _ajustes(volta: Callable) -> void:
@@ -140,8 +140,8 @@ func fim(bom: bool, motivo: String) -> void:
 	var ids := jogo.placar.keys(); ids.sort_custom(func(a: int, b: int) -> bool: return jogo.placar[a] > jogo.placar[b])
 	for id in ids: v.add_child(_rotulo("%s     %d pts" % [jogo.jogadores.get(id, "?"), jogo.placar[id]], 24))
 	_vao(v, 14)
-	if jogo.multiplayer.is_server(): _botao(v, "Jogar de novo" if jogo.fila.is_empty() else "Próxima rodada", jogo.inicia, true)
-	else: v.add_child(_rotulo("Esperando o anfitrião…", 21))
+	if jogo.manda(): _botao(v, "Jogar de novo" if jogo.jogadores.size() == 1 and jogo.lider == 1 and jogo.fila.is_empty() else "Próxima rodada", jogo.nova_rodada, true)
+	else: v.add_child(_rotulo("Esperando %s…" % jogo.jogadores.get(jogo.lider, "o líder"), 21))
 	_botao(v, "Voltar ao menu", func() -> void: jogo.sai())
 
 func pausa(sim: bool) -> void:

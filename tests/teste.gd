@@ -146,3 +146,36 @@ func fotos7() -> void:                 ## sala cheia: lista, candeias, mapa e as
 		for k in 6: jogo.pecas[k + 1].global_position = Vector3(25.3 + (k % 3) * 1.7, 0, 26.0) if k / 3 == i else Vector3(0, 0, -50); jogo.pecas[k + 1].yaw = PI; jogo.pecas[k + 1].rotation.y = PI
 		await espera(.5); await foto("3_cores%d" % i)
 	var c := Fase.candeias(6)[4]; var v := jogo.lab.vizinhos(c)[0]; p.poe(v, atan2(-(c - v).x, -(c - v).y)); await espera(.5); await foto("4_candeia"); jogo.rodando = true
+
+func dedicado() -> void:               ## <0|1|2|intruso|depois>: clientes de um servidor aberto a parte com "-- --servidor"
+	var t := 0.0; jogo.ui._apelido = a[1]
+	if a[1] == "depois":               # a sala esvaziou: tem que estar zerada, e ele vira o lider
+		await espera(37); jogo.entra_sala("localhost"); await espera(2)
+		confere(jogo.jogadores.size() == 1 and jogo.manda() and jogo.pecas.is_empty() and not jogo.em_partida, "sala nao zerou: %s" % jogo.jogadores)
+		jogo.nova_rodada(); await espera(2); confere(jogo.rodando and jogo.minha().fugitivo(), "nao comecou sozinho"); jogo.sai(); await espera(.5); return
+	if a[1] == "intruso":              # versao antiga: recebe o aviso; e quem nao se apresenta cai em 8 s
+		for k in multiplayer.connected_to_server.get_connections(): multiplayer.connected_to_server.disconnect(k.callable)
+		await espera(2); var p := ENetMultiplayerPeer.new(); p.create_client("127.0.0.1", Jogo.PORTA); multiplayer.multiplayer_peer = p
+		await espera(1); jogo.entra.rpc_id(1, "velho", 1); await espera(1); confere(jogo.ui._msg.contains("versão"), "versao antiga nao foi avisada: '%s'" % jogo.ui._msg)
+		await espera(1); p = ENetMultiplayerPeer.new(); p.create_client("127.0.0.1", Jogo.PORTA); multiplayer.multiplayer_peer = p; jogo.ui._msg = ""
+		await espera(6); confere(jogo.ui._msg == "", "caiu cedo demais"); await espera(5); confere(jogo.ui._msg != "", "mudo continuou na vaga"); return
+	var n := int(a[1]); await espera(1.0 + n); jogo.entra_sala("127.0.0.1:24565")
+	while jogo.jogadores.size() < 3 and t < 10: await espera(.1); t += .1
+	await espera(3); confere(jogo.jogadores.size() == 3 and not jogo.jogadores.has(1), "sala errada: %s" % jogo.jogadores); confere(jogo.manda() == (n == 0), "lider errado")
+	if n == 1: jogo.pede_rodada.rpc_id(1)      # quem nao e lider nao pode comecar
+	await espera(1.5); confere(not jogo.rodando, "comecou sem o lider")
+	if n == 0: await espera(1); confere(not jogo.rodando, "comecou sem o lider"); jogo.nova_rodada()
+	t = 0; while not jogo.rodando and t < 5: await espera(.1); t += .1
+	confere(jogo.rodando and jogo.minha() != null and jogo.minha().fugitivo() == (n == 0), "papel errado")
+	await espera(1); var eu := jogo.minha(); var de := eu.global_position; var c := jogo.fase.comida.size()
+	if n == 0: eu.poe(jogo.fase.brasas[5])
+	else: await espera(3.4); Input.action_press("frente"); Input.action_press("correr"); await espera(1); Input.action_release("frente"); Input.action_release("correr"); confere(eu.global_position.distance_to(de) > 1, "nao andou")
+	await espera(1); confere(jogo.fase.comida.size() > c, "servidor nao contou a brasa")
+	if n == 0: await espera(5); jogo.sai(); await espera(.5); return   # lider e fugitivo saem no meio da partida
+	t = 0; while jogo.rodando and t < 12: await espera(.1); t += .1
+	await espera(1); confere(not jogo.em_partida and jogo.jogadores.size() == 2, "partida nao acabou"); confere(jogo.manda() == (n == 1), "lideranca nao passou")
+	var botoes := jogo.ui._painel.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == "Próxima rodada" and not b.is_queued_for_deletion())
+	confere(botoes.size() == int(n == 1), "botao de proxima rodada: %d" % botoes.size())
+	if n == 1: botoes[0].pressed.emit()
+	await espera(2); confere(jogo.rodando and jogo.pecas.size() == 5, "segunda rodada nao comecou"); var robo := jogo.pecas[2].global_position
+	await espera(9); confere(jogo.pecas[2].dono == 0 and jogo.pecas[2].global_position.distance_to(robo) > 1, "robo do servidor parado"); jogo.sai(); await espera(.5)
